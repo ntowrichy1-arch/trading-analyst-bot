@@ -893,3 +893,389 @@ function analysisReport(symbol, timeframe, a) {
     `ATR(14)      : ${formatNumber(a.atr)}`
   ].join("\n");
 }
+
+function parseTradingRequest(text) {
+  const input = text
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, " ");
+
+  const timeframeMatch = input.match(
+    /\b(5M|15M|1H|2H|4H|1D|1W)\b/
+  );
+
+  const timeframe = timeframeMatch
+    ? timeframeMatch[1]
+    : "1H";
+
+  const withoutTf = input
+    .replace(timeframe, "")
+    .trim();
+
+  const symbols = [
+    "EURUSD",
+    "GBPUSD",
+    "USDJPY",
+    "USDCHF",
+    "USDCAD",
+    "AUDUSD",
+    "NZDUSD",
+    "EURGBP",
+    "EURJPY",
+    "EURCHF",
+    "EURAUD",
+    "EURCAD",
+    "GBPJPY",
+    "GBPAUD",
+    "GBPCAD",
+    "AUDJPY",
+    "AUDCAD",
+    "AUDNZD",
+    "CADJPY",
+    "CHFJPY",
+    "NZDJPY",
+    "BTCUSD",
+    "ETHUSD",
+    "SOLUSD",
+    "XRPUSD",
+    "BTC",
+    "ETH",
+    "SOL",
+    "XRP",
+    "AAPL",
+    "TSLA",
+    "MSFT",
+    "NVDA",
+    "AMZN",
+    "META",
+    "GOOGL",
+    "SPY",
+    "QQQ",
+    "NQ=F",
+    "YM=F",
+    "^DJI"
+  ];
+
+  let symbol = null;
+
+  for (const candidate of symbols) {
+    if (
+      new RegExp(`\\b${candidate.replace(/[=^]/g, "\\$&")}\\b`)
+        .test(input)
+    ) {
+      symbol = candidate;
+      break;
+    }
+  }
+
+  if (!symbol) {
+    const forexMatch = input.match(/\b[A-Z]{6}\b/);
+
+    if (forexMatch) {
+      symbol = forexMatch[0];
+    }
+  }
+
+  if (!symbol) {
+    const tickerMatch = input.match(/\b[A-Z]{1,5}\b/);
+
+    if (tickerMatch) {
+      const ignored = [
+        "WHAT",
+        "IS",
+        "THE",
+        "FOR",
+        "ON",
+        "AT",
+        "OF",
+        "AND",
+        "MAIN",
+        "MY",
+        "ME",
+        "GIVE",
+        "SHOW"
+      ];
+
+      if (!ignored.includes(tickerMatch[0])) {
+        symbol = tickerMatch[0];
+      }
+    }
+  }
+
+  let intent = "ANALYZE";
+
+  if (/\bSUPPORT\b/.test(input)) {
+    intent = "SUPPORT";
+  }
+
+  if (/\bRESISTANCE\b|\bRESIST\b/.test(input)) {
+    intent = "RESISTANCE";
+  }
+
+  if (
+    /\bTREND SPEED\b/.test(input) ||
+    /\bSPEED\b/.test(input)
+  ) {
+    intent = "TREND_SPEED";
+  }
+
+  if (/\bPULLBACK\b/.test(input)) {
+    intent = "PULLBACK";
+  }
+
+  if (/\bRSI\b/.test(input)) {
+    intent = "RSI";
+  }
+
+  if (/\bMACD\b/.test(input)) {
+    intent = "MACD";
+  }
+
+  if (/\bAO\b|\bAWESOME OSCILLATOR\b/.test(input)) {
+    intent = "AO";
+  }
+
+  if (
+    /\bPREMIUM\b/.test(input) ||
+    /\bDISCOUNT\b/.test(input)
+  ) {
+    intent = "PREMIUM_DISCOUNT";
+  }
+
+  if (
+    /\bSTRUCTURE\b/.test(input) ||
+    /\bMARKET STRUCTURE\b/.test(input)
+  ) {
+    intent = "STRUCTURE";
+  }
+
+  if (
+    /\bTREND\b/.test(input) ||
+    /\bDIRECTION\b/.test(input)
+  ) {
+    intent = "TREND";
+  }
+
+  if (
+    /\bANALYZE\b/.test(input) ||
+    /\bANALYSIS\b/.test(input) ||
+    /\bANALYSE\b/.test(input)
+  ) {
+    intent = "ANALYZE";
+  }
+
+  return {
+    input,
+    symbol,
+    timeframe,
+    intent
+  };
+}
+
+async function answerTradingRequest(text) {
+  const request = parseTradingRequest(text);
+
+  if (!request.symbol) {
+    return [
+      "TRADING ANALYST",
+      "==============================",
+      "",
+      "I couldn't identify the asset.",
+      "",
+      "Examples:",
+      "support EURUSD 1H",
+      "trend speed EURUSD 1H",
+      "pullback EURUSD 2H",
+      "analyze BTCUSD 4H"
+    ].join("\n");
+  }
+
+  let candles = await getYahooData(
+    request.symbol,
+    request.timeframe
+  );
+
+  candles = removeIncompleteCandle(
+    candles,
+    request.timeframe
+  );
+
+  const a = fullAnalysis(candles);
+
+  if (request.intent === "SUPPORT") {
+    return [
+      "MAIN SUPPORT",
+      "==============================",
+      `ASSET       : ${request.symbol}`,
+      `TIMEFRAME   : ${request.timeframe}`,
+      `PRICE       : ${formatNumber(a.price)}`,
+      "",
+      `SUPPORT     : ${
+        a.support
+          ? formatNumber(a.support.price)
+          : "N/A"
+      }`,
+      `ZONE        : ${formatZone(a.supportZone)}`,
+      `TOUCHES     : ${
+        a.support
+          ? a.support.touches
+          : "N/A"
+      }`,
+      "",
+      `TREND       : ${a.direction}`,
+      `PULLBACK    : ${a.pullback.status}`
+    ].join("\n");
+  }
+
+  if (request.intent === "RESISTANCE") {
+    return [
+      "MAIN RESISTANCE",
+      "==============================",
+      `ASSET       : ${request.symbol}`,
+      `TIMEFRAME   : ${request.timeframe}`,
+      `PRICE       : ${formatNumber(a.price)}`,
+      "",
+      `RESISTANCE  : ${
+        a.resistance
+          ? formatNumber(a.resistance.price)
+          : "N/A"
+      }`,
+      `ZONE        : ${formatZone(a.resistanceZone)}`,
+      `TOUCHES     : ${
+        a.resistance
+          ? a.resistance.touches
+          : "N/A"
+      }`,
+      "",
+      `TREND       : ${a.direction}`,
+      `PULLBACK    : ${a.pullback.status}`
+    ].join("\n");
+  }
+
+  if (request.intent === "TREND_SPEED") {
+    return [
+      "TREND SPEED",
+      "==============================",
+      `ASSET       : ${request.symbol}`,
+      `TIMEFRAME   : ${request.timeframe}`,
+      `DIRECTION   : ${a.direction}`,
+      "",
+      `SPEED       : ${a.speed.classification}`,
+      `CHANGE      : ${formatNumber(a.speed.value)}`,
+      `PERCENT     : ${
+        a.speed.percentChange != null
+          ? a.speed.percentChange.toFixed(2) + "%"
+          : "N/A"
+      }`,
+      `ATR-NORMAL  : ${
+        a.speed.normalized != null
+          ? a.speed.normalized.toFixed(2)
+          : "N/A"
+      }`
+    ].join("\n");
+  }
+
+  if (request.intent === "PULLBACK") {
+    return [
+      "PULLBACK ANALYSIS",
+      "==============================",
+      `ASSET       : ${request.symbol}`,
+      `TIMEFRAME   : ${request.timeframe}`,
+      "",
+      `TREND       : ${a.direction}`,
+      `STATUS      : ${a.pullback.status}`,
+      `DIRECTION   : ${a.pullback.direction}`,
+      `DETAIL      : ${a.pullback.detail}`,
+      "",
+      `PRICE       : ${formatNumber(a.price)}`,
+      `EMA 20      : ${formatNumber(a.ema20)}`,
+      `EMA 50      : ${formatNumber(a.ema50)}`,
+      `ATR         : ${formatNumber(a.atr)}`
+    ].join("\n");
+  }
+
+  if (request.intent === "RSI") {
+    return [
+      "RSI ANALYSIS",
+      "==============================",
+      `ASSET       : ${request.symbol}`,
+      `TIMEFRAME   : ${request.timeframe}`,
+      "",
+      `RSI(14)     : ${formatNumber(a.rsi)}`,
+      `TREND       : ${a.direction}`
+    ].join("\n");
+  }
+
+  if (request.intent === "MACD") {
+    return [
+      "MACD ANALYSIS",
+      "==============================",
+      `ASSET       : ${request.symbol}`,
+      `TIMEFRAME   : ${request.timeframe}`,
+      "",
+      `MACD        : ${formatNumber(a.macd)}`,
+      `TREND       : ${a.direction}`
+    ].join("\n");
+  }
+
+  if (request.intent === "AO") {
+    return [
+      "AWESOME OSCILLATOR",
+      "==============================",
+      `ASSET       : ${request.symbol}`,
+      `TIMEFRAME   : ${request.timeframe}`,
+      "",
+      `AO          : ${formatNumber(a.ao)}`,
+      `TREND       : ${a.direction}`
+    ].join("\n");
+  }
+
+  if (request.intent === "PREMIUM_DISCOUNT") {
+    return [
+      "PREMIUM / DISCOUNT",
+      "==============================",
+      `ASSET       : ${request.symbol}`,
+      `TIMEFRAME   : ${request.timeframe}`,
+      "",
+      `ZONE        : ${a.premiumDiscount.zone}`,
+      `SWING HIGH  : ${formatNumber(a.premiumDiscount.high)}`,
+      `EQUILIBRIUM : ${formatNumber(a.premiumDiscount.equilibrium)}`,
+      `SWING LOW   : ${formatNumber(a.premiumDiscount.low)}`,
+      `PRICE       : ${formatNumber(a.price)}`
+    ].join("\n");
+  }
+
+  if (request.intent === "STRUCTURE") {
+    return [
+      "MARKET STRUCTURE",
+      "==============================",
+      `ASSET       : ${request.symbol}`,
+      `TIMEFRAME   : ${request.timeframe}`,
+      "",
+      `DIRECTION   : ${a.structure.direction}`,
+      `STRUCTURE   : ${a.structure.structure}`,
+      `PRICE       : ${formatNumber(a.price)}`
+    ].join("\n");
+  }
+
+  if (request.intent === "TREND") {
+    return [
+      "TREND ANALYSIS",
+      "==============================",
+      `ASSET       : ${request.symbol}`,
+      `TIMEFRAME   : ${request.timeframe}`,
+      "",
+      `DIRECTION   : ${a.direction}`,
+      `STRENGTH    : ${a.strength}`,
+      `STRUCTURE   : ${a.structure.structure}`,
+      `SPEED       : ${a.speed.classification}`,
+      `PULLBACK    : ${a.pullback.status}`
+    ].join("\n");
+  }
+
+  return analysisReport(
+    request.symbol,
+    request.timeframe,
+    a
+  );
+}
