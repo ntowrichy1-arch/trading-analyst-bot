@@ -132,6 +132,35 @@ async function getYahooData(symbol, timeframe, env) {
   return candles;
 }
 
+function removeIncompleteCandle(candles, timeframe) {
+  if (!candles || candles.length < 2) {
+    return candles;
+  }
+
+  const intervalMs = {
+    "5M": 5 * 60 * 1000,
+    "15M": 15 * 60 * 1000,
+    "1H": 60 * 60 * 1000,
+    "2H": 2 * 60 * 60 * 1000,
+    "4H": 4 * 60 * 60 * 1000,
+    "1D": 24 * 60 * 60 * 1000,
+    "1W": 7 * 24 * 60 * 60 * 1000
+  }[timeframe];
+
+  if (!intervalMs) {
+    return candles;
+  }
+
+  const now = Date.now();
+  const last = candles[candles.length - 1];
+
+  if (last && now - last.time < intervalMs) {
+    return candles.slice(0, -1);
+  }
+
+  return candles;
+}
+
 function normalizeSymbol(input) {
   const s = input.trim().toUpperCase();
 
