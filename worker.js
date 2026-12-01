@@ -391,3 +391,505 @@ export default {
     }
   }
 };
+
+function getSwingHighs(candles, left = 2, right = 2) {
+  const swings = [];
+
+  for (let i = left; i < candles.length - right; i++) {
+    let isSwing = true;
+
+    for (let j = 1; j <= left; j++) {
+      if (candles[i].high <= candles[i - j].high) {
+        isSwing = false;
+        break;
+      }
+    }
+
+    if (!isSwing) continue;
+
+    for (let j = 1; j <= right; j++) {
+      if (candles[i].high <= candles[i + j].high) {
+        isSwing = false;
+        break;
+      }
+    }
+
+    if (isSwing) {
+      swings.push({
+        price: candles[i].high,
+        time: candles[i].time,
+        index: i
+      });
+    }
+  }
+
+  return swings;
+}
+
+function getSwingLows(candles, left = 2, right = 2) {
+  const swings = [];
+
+  for (let i = left; i < candles.length - right; i++) {
+    let isSwing = true;
+
+    for (let j = 1; j <= left; j++) {
+      if (candles[i].low >= candles[i - j].low) {
+        isSwing = false;
+        break;
+      }
+    }
+
+    if (!isSwing) continue;
+
+    for (let j = 1; j <= right; j++) {
+      if (candles[i].low >= candles[i + j].low) {
+        isSwing = false;
+        break;
+      }
+    }
+
+    if (isSwing) {
+      swings.push({
+        price: candles[i].low,
+        time: candles[i].time,
+        index: i
+      });
+    }
+  }
+
+  return swings;
+}
+
+function clusterLevels(levels, tolerance) {
+  if (!levels.length) return [];
+
+  const sorted = [...levels].sort((a, b) => a.price - b.price);
+  const clusters = [];
+
+  for (const level of sorted) {
+    let cluster = clusters.find(
+      c => Math.abs(c.price - level.price) <= tolerance
+    );
+
+    if (!cluster) {
+      cluster = {
+        price: level.price,
+        touches: 0,
+        latestIndex: level.index
+      };
+
+      clusters.push(cluster);
+    }
+
+    cluster.touches++;
+
+    if (level.index > cluster.latestIndex) {
+      cluster.latestIndex = level.index;
+    }
+
+    cluster.price =
+      (cluster.price * (cluster.touches - 1) + level.price) /
+      cluster.touches;
+  }
+
+  return clusters;
+}
+
+function findSupportResistance(candles) {
+  const price = candles.at(-1).close;
+  const atr = calculateATR(candles) || (price * 0.005);
+
+  const swingHighs = getSwingHighs(candles);
+  const swingLows = getSwingLows(candles);
+
+  const tolerance = atr * 0.35;
+
+  const supports = clusterLevels(
+    swingLows.filter(x => x.price < price),
+    tolerance
+  );
+
+  const resistances = clusterLevels(
+    swingHighs.filter(x => x.price > price),
+    tolerance
+  );
+
+  supports.sort((a, b) => {
+    const scoreA =
+      a.touches * 100 -
+      Math.abs(price - a.price) / atr;
+
+    const scoreB =
+      b.touches * 100 -
+      Math.abs(price - b.price) / atr;
+
+    return scoreB - scoreA;
+  });
+
+  resistances.sort((a, b) => {
+    const scoreA =
+      a.touches * 100 -
+      Math.abs(price - a.price) / atr;
+
+    const scoreB =
+      b.touches * 100 -
+      Math.abs(price - b.price) / atr;
+
+    return scoreB - scoreA;
+  });
+
+  const support = supports[0] || null;
+  const resistance = resistances[0] || null;
+
+  return {
+    support,
+    resistance,
+    supportZone: support
+      ? {
+          low: support.price - atr * 0.15,
+          high: support.price + atr * 0.15
+        }
+      : null,
+    resistanceZone: resistance
+      ? {
+          low: resistance.price - atr * 0.15,
+          high: resistance.price + atr * 0.15
+        }
+      : null
+  };
+}
+
+function calculateTrendSpeed(candles) {
+  if (candles.length < 30) {
+    return {
+      value: null,
+      normalized: null,
+      classification: "UNKNOWN"
+    };
+  }
+
+  const closes = candles.map(c => c.close);
+
+  const current = closes.at(-1);
+  const previous = closes.at(-11);
+
+  const change = current - previous;
+
+  const percentChange =
+    previous !== 0
+      ? (change / previous) * 100
+      : 0;
+
+  const atr = calculateATR(candles) || Math.abs(change);
+
+  const normalized =
+    atr !== 0
+      ? change / atr
+      : 0;
+
+  let classification = "SIDEWAYS";
+
+  if (Math.abs(normalized) >= 3) {
+    classification = normalized > 0
+      ? "VERY FAST BULLISH"
+      : "VERY FAST BEARISH";
+  } else if (Math.abs(normalized) >= 1.5) {
+    classification = normalized > 0
+      ? "FAST BULLISH"
+      : "FAST BEARISH";
+  } else if (Math.abs(normalized) >= 0.5) {
+    classification = normalized > 0
+      ? "MODERATE BULLISH"
+      : "MODERATE BEARISH";
+  } else if (Math.abs(normalized) >= 0.15) {
+    classification = normalized > 0
+      ? "SLOW BULLISH"
+      : "SLOW BEARISH";
+  }
+
+  return {
+    value: change,
+    percentChange,
+    normalized,
+    classification
+  };
+}
+
+function detectPullback(candles) {
+  if (candles.length < 60) {
+    return {
+      status: "UNKNOWN",
+      direction: "NONE",
+      detail: "Not enough data"
+    };
+  }
+
+  const closes = candles.map(c => c.close);
+
+  const ema20 = ema(closes, 20);
+  const ema50 = ema(closes, 50);
+
+  const current = closes.at(-1);
+  const recent = closes.slice(-10);
+
+  const recentHigh = Math.max(...recent);
+  const recentLow = Math.min(...recent);
+
+  const atr = calculateATR(candles) || 0;
+
+  if (!ema20 || !ema50 || !atr) {
+    return {
+      status: "UNKNOWN",
+      direction: "NONE",
+      detail: "Insufficient indicator data"
+    };
+  }
+
+  const bullishTrend = ema20 > ema50;
+  const bearishTrend = ema20 < ema50;
+
+  const bullishPullback =
+    bullishTrend &&
+    current < ema20 &&
+    recentHigh - current >= atr * 0.5 &&
+    current > ema50;
+
+  const bearishPullback =
+    bearishTrend &&
+    current > ema20 &&
+    current - recentLow >= atr * 0.5 &&
+    current < ema50;
+
+  if (bullishPullback) {
+    return {
+      status: "ACTIVE",
+      direction: "BULLISH",
+      detail: "Bullish trend is pulling back"
+    };
+  }
+
+  if (bearishPullback) {
+    return {
+      status: "ACTIVE",
+      direction: "BEARISH",
+      detail: "Bearish trend is pulling back"
+    };
+  }
+
+  if (bullishTrend) {
+    return {
+      status: "NO CLEAR PULLBACK",
+      direction: "BULLISH",
+      detail: "Bullish trend"
+    };
+  }
+
+  if (bearishTrend) {
+    return {
+      status: "NO CLEAR PULLBACK",
+      direction: "BEARISH",
+      detail: "Bearish trend"
+    };
+  }
+
+  return {
+    status: "NO CLEAR PULLBACK",
+    direction: "NEUTRAL",
+    detail: "No clear trend"
+  };
+}
+
+function getStructure(candles) {
+  const highs = getSwingHighs(candles);
+  const lows = getSwingLows(candles);
+
+  if (highs.length < 2 || lows.length < 2) {
+    return {
+      direction: "NEUTRAL",
+      structure: "INSUFFICIENT DATA"
+    };
+  }
+
+  const h1 = highs.at(-2).price;
+  const h2 = highs.at(-1).price;
+
+  const l1 = lows.at(-2).price;
+  const l2 = lows.at(-1).price;
+
+  if (h2 > h1 && l2 > l1) {
+    return {
+      direction: "BULLISH",
+      structure: "HH + HL"
+    };
+  }
+
+  if (h2 < h1 && l2 < l1) {
+    return {
+      direction: "BEARISH",
+      structure: "LH + LL"
+    };
+  }
+
+  return {
+    direction: "NEUTRAL",
+    structure: "MIXED"
+  };
+}
+
+function calculateRSI(candles, period = 14) {
+  if (candles.length <= period) return null;
+
+  const closes = candles.map(c => c.close);
+
+  let gains = 0;
+  let losses = 0;
+
+  for (let i = 1; i <= period; i++) {
+    const change = closes[i] - closes[i - 1];
+
+    if (change > 0) {
+      gains += change;
+    } else {
+      losses += Math.abs(change);
+    }
+  }
+
+  let averageGain = gains / period;
+  let averageLoss = losses / period;
+
+  for (let i = period + 1; i < closes.length; i++) {
+    const change = closes[i] - closes[i - 1];
+
+    const gain = Math.max(change, 0);
+    const loss = Math.max(-change, 0);
+
+    averageGain =
+      (averageGain * (period - 1) + gain) / period;
+
+    averageLoss =
+      (averageLoss * (period - 1) + loss) / period;
+  }
+
+  if (averageLoss === 0) return 100;
+
+  const rs = averageGain / averageLoss;
+
+  return 100 - 100 / (1 + rs);
+}
+
+function calculateMACD(candles) {
+  const closes = candles.map(c => c.close);
+
+  if (closes.length < 35) return null;
+
+  const fast = ema(closes, 12);
+  const slow = ema(closes, 26);
+
+  if (fast == null || slow == null) return null;
+
+  return fast - slow;
+}
+
+function getPremiumDiscount(candles) {
+  const highs = getSwingHighs(candles);
+  const lows = getSwingLows(candles);
+
+  if (!highs.length || !lows.length) {
+    return {
+      zone: "UNKNOWN",
+      equilibrium: null
+    };
+  }
+
+  const high = highs.at(-1).price;
+  const low = lows.at(-1).price;
+
+  const equilibrium = (high + low) / 2;
+  const price = candles.at(-1).close;
+
+  let zone = "EQUILIBRIUM";
+
+  if (price > equilibrium) {
+    zone = "PREMIUM";
+  } else if (price < equilibrium) {
+    zone = "DISCOUNT";
+  }
+
+  return {
+    zone,
+    high,
+    low,
+    equilibrium
+  };
+}
+
+function fullAnalysis(candles) {
+  const basic = basicAnalysis(candles);
+  const levels = findSupportResistance(candles);
+  const speed = calculateTrendSpeed(candles);
+  const pullback = detectPullback(candles);
+  const structure = getStructure(candles);
+  const rsi = calculateRSI(candles);
+  const macd = calculateMACD(candles);
+  const pd = getPremiumDiscount(candles);
+
+  return {
+    ...basic,
+    ...levels,
+    speed,
+    pullback,
+    structure,
+    rsi,
+    macd,
+    premiumDiscount: pd
+  };
+}
+
+function formatZone(zone) {
+  if (!zone) return "N/A";
+
+  return `${formatNumber(zone.low)} - ${formatNumber(zone.high)}`;
+}
+
+function analysisReport(symbol, timeframe, a) {
+  return [
+    "TRADING ANALYSIS",
+    "==============================",
+    `ASSET       : ${symbol.toUpperCase()}`,
+    `TIMEFRAME   : ${timeframe}`,
+    "",
+    `PRICE       : ${formatNumber(a.price)}`,
+    `DIRECTION   : ${a.direction}`,
+    `STRENGTH    : ${a.strength}`,
+    `STRUCTURE   : ${a.structure.structure}`,
+    "",
+    "KEY LEVELS",
+    "------------------------------",
+    `SUPPORT     : ${a.support ? formatNumber(a.support.price) : "N/A"}`,
+    `SUPPORT ZONE: ${formatZone(a.supportZone)}`,
+    `RESISTANCE  : ${a.resistance ? formatNumber(a.resistance.price) : "N/A"}`,
+    `RESIST ZONE : ${formatZone(a.resistanceZone)}`,
+    "",
+    "MOMENTUM",
+    "------------------------------",
+    `TREND SPEED : ${a.speed.classification}`,
+    `RSI         : ${formatNumber(a.rsi)}`,
+    `MACD        : ${formatNumber(a.macd)}`,
+    `AO          : ${formatNumber(a.ao)}`,
+    "",
+    "PULLBACK",
+    "------------------------------",
+    `STATUS      : ${a.pullback.status}`,
+    `DIRECTION   : ${a.pullback.direction}`,
+    `DETAIL      : ${a.pullback.detail}`,
+    "",
+    "SMC CONTEXT",
+    "------------------------------",
+    `ZONE        : ${a.premiumDiscount.zone}`,
+    `EQUILIBRIUM : ${formatNumber(a.premiumDiscount.equilibrium)}`,
+    "",
+    "ATR",
+    "------------------------------",
+    `ATR(14)      : ${formatNumber(a.atr)}`
+  ].join("\n");
+}
