@@ -1,4 +1,136 @@
-const YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/";
+const TWELVE_DATA = "https://api.twelvedata.com/time_series";
+
+function normalizeSymbolForTwelveData(symbol) {
+  const s = symbol.toUpperCase();
+
+  const forex = {
+    "EURUSD=X": "EUR/USD",
+    "GBPUSD=X": "GBP/USD",
+    "USDJPY=X": "USD/JPY",
+    "USDCHF=X": "USD/CHF",
+    "AUDUSD=X": "AUD/USD",
+    "USDCAD=X": "USD/CAD",
+    "NZDUSD=X": "NZD/USD",
+    "EURGBP=X": "EUR/GBP",
+    "EURAUD=X": "EUR/AUD",
+    "EURCAD=X": "EUR/CAD",
+    "EURCHF=X": "EUR/CHF",
+    "EURJPY=X": "EUR/JPY",
+    "GBPAUD=X": "GBP/AUD",
+    "GBPCAD=X": "GBP/CAD",
+    "GBPCHF=X": "GBP/CHF",
+    "GBPJPY=X": "GBP/JPY",
+    "AUDCAD=X": "AUD/CAD",
+    "AUDCHF=X": "AUD/CHF",
+    "AUDJPY=X": "AUD/JPY",
+    "CADCHF=X": "CAD/CHF",
+    "CADJPY=X": "CAD/JPY",
+    "CHFJPY=X": "CHF/JPY",
+    "NZDCAD=X": "NZD/CAD",
+    "NZDCHF=X": "NZD/CHF",
+    "NZDJPY=X": "NZD/JPY"
+  };
+
+  if (forex[s]) return forex[s];
+
+  if (/^[A-Z]{6}$/.test(s)) {
+    return s.slice(0, 3) + "/" + s.slice(3);
+  }
+
+  const crypto = {
+    "BTC-USD": "BTC/USD",
+    "BTCUSD": "BTC/USD",
+    "ETH-USD": "ETH/USD",
+    "ETHUSD": "ETH/USD",
+    "SOL-USD": "SOL/USD",
+    "SOLUSD": "SOL/USD",
+    "XRP-USD": "XRP/USD",
+    "XRPUSD": "XRP/USD"
+  };
+
+  return crypto[s] || s;
+}
+
+const intervalSettings = {
+  "5M":  { interval: "5min",  outputsize: 500 },
+  "15M": { interval: "15min", outputsize: 500 },
+  "1H":  { interval: "1h",    outputsize: 500 },
+  "2H":  { interval: "1h",    outputsize: 500 },
+  "4H":  { interval: "1h",    outputsize: 500 },
+  "1D":  { interval: "1day",  outputsize: 500 },
+  "1W":  { interval: "1week", outputsize: 500 }
+};
+
+async function getYahooData(symbol, timeframe, env) {
+  if (!env || !env.TWELVE_DATA_API_KEY) {
+    throw new Error("TWELVE_DATA_API_KEY is not configured");
+  }
+
+  const setting = intervalSettings[timeframe] || intervalSettings["1H"];
+  const twelveSymbol = normalizeSymbolForTwelveData(symbol);
+
+  const url = new URL(TWELVE_DATA);
+  url.searchParams.set("symbol", twelveSymbol);
+  url.searchParams.set("interval", setting.interval);
+  url.searchParams.set("outputsize", String(setting.outputsize));
+  url.searchParams.set("timezone", "UTC");
+
+  const response = await fetch(url.toString(), {
+    headers: {
+      "Authorization": "apikey " + env.TWELVE_DATA_API_KEY
+    }
+  });
+
+  if (!response.ok) {
+    throw new Error("Twelve Data error: " + response.status);
+  }
+
+  const data = await response.json();
+
+  if (data.status === "error" || !data.values) {
+    throw new Error(data.message || "Twelve Data returned no price data");
+  }
+
+  let candles = data.values.reverse().map(row => ({
+    time: new Date(row.datetime.replace(" ", "T") + "Z").getTime(),
+    open: Number(row.open),
+    high: Number(row.high),
+    low: Number(row.low),
+    close: Number(row.close),
+    volume: Number(row.volume || 0)
+  }));
+
+  if (timeframe === "2H" || timeframe === "4H") {
+    const hours = timeframe === "2H" ? 2 : 4;
+    const intervalMs = hours * 60 * 60 * 1000;
+    const grouped = [];
+
+    for (const candle of candles) {
+      const bucket = Math.floor(candle.time / intervalMs) * intervalMs;
+      let last = grouped[grouped.length - 1];
+
+      if (!last || last.time !== bucket) {
+        grouped.push({
+          time: bucket,
+          open: candle.open,
+          high: candle.high,
+          low: candle.low,
+          close: candle.close,
+          volume: candle.volume
+        });
+      } else {
+        last.high = Math.max(last.high, candle.high);
+        last.low = Math.min(last.low, candle.low);
+        last.close = candle.close;
+        last.volume += candle.volume;
+      }
+    }
+
+    candles = grouped;
+  }
+
+  return candles;
+}
 
 function normalizeSymbol(input) {
   const s = input.trim().toUpperCase();
@@ -23,303 +155,11 @@ function normalizeSymbol(input) {
   return s;
 }
 
-function intervalSettings(timeframe) {
-  switch (timeframe) {
-    case "5M":
-      return { interval: "5m", range: "60d" };
 
-    case "15M":
-      return { interval: "15m", range: "60d" };
 
-    case "1H":
-      return { interval: "1h", range: "60d" };
 
-    case "2H":
-      return { interval: "1h", range: "60d", aggregate: 2 };
-
-    case "4H":
-      return { interval: "1h", range: "60d", aggregate: 4 };
-
-    case "1D":
-      return { interval: "1d", range: "2y" };
-
-    case "1W":
-      return { interval: "1wk", range: "5y" };
-
-    default:
-      return null;
-  }
-}
-
-async function getYahooData(symbol, timeframe) {
-  const settings = intervalSettings(timeframe);
-
-  if (!settings) {
-    throw new Error(
-      "Unsupported timeframe. Use 5M, 15M, 1H, 2H, 4H, 1D or 1W."
-    );
-  }
-
-  const yahooSymbol = normalizeSymbol(symbol);
-
-  const url =
-    `${YAHOO}${encodeURIComponent(yahooSymbol)}` +
-    `?range=${settings.range}` +
-    `&interval=${settings.interval}` +
-    `&events=history`;
-
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error(`Yahoo Finance error: ${response.status}`);
-  }
-
-  const data = await response.json();
-  const result = data?.chart?.result?.[0];
-
-  if (!result) {
-    throw new Error(`No market data found for ${symbol}`);
-  }
-
-  const timestamps = result.timestamp || [];
-  const quote = result.indicators?.quote?.[0];
-
-  if (!quote) {
-    throw new Error(`No candle data found for ${symbol}`);
-  }
-
-  const candles = [];
-
-  for (let i = 0; i < timestamps.length; i++) {
-    const open = quote.open?.[i];
-    const high = quote.high?.[i];
-    const low = quote.low?.[i];
-    const close = quote.close?.[i];
-    const volume = quote.volume?.[i] ?? 0;
-
-    if (
-      open == null ||
-      high == null ||
-      low == null ||
-      close == null
-    ) {
-      continue;
-    }
-
-    candles.push({
-      time: timestamps[i] * 1000,
-      open: Number(open),
-      high: Number(high),
-      low: Number(low),
-      close: Number(close),
-      volume: Number(volume)
-    });
-  }
-
-  if (settings.aggregate) {
-    return aggregateCandles(candles, settings.aggregate);
-  }
-
-  return candles;
-}
-
-function aggregateCandles(candles, size) {
-  const output = [];
-  let bucket = null;
-
-  for (const candle of candles) {
-    const date = new Date(candle.time);
-
-    const hour = date.getUTCHours();
-    const bucketHour = Math.floor(hour / size) * size;
-
-    const bucketStart = Date.UTC(
-      date.getUTCFullYear(),
-      date.getUTCMonth(),
-      date.getUTCDate(),
-      bucketHour
-    );
-
-    if (!bucket || bucket.time !== bucketStart) {
-      if (bucket) output.push(bucket);
-
-      bucket = {
-        time: bucketStart,
-        open: candle.open,
-        high: candle.high,
-        low: candle.low,
-        close: candle.close,
-        volume: candle.volume
-      };
-    } else {
-      bucket.high = Math.max(bucket.high, candle.high);
-      bucket.low = Math.min(bucket.low, candle.low);
-      bucket.close = candle.close;
-      bucket.volume += candle.volume;
-    }
-  }
-
-  if (bucket) output.push(bucket);
-
-  return output;
-}
-
-function removeIncompleteCandle(candles, timeframe) {
-  if (candles.length < 2) return candles;
-
-  const duration = {
-    "5M": 5 * 60 * 1000,
-    "15M": 15 * 60 * 1000,
-    "1H": 60 * 60 * 1000,
-    "2H": 2 * 60 * 60 * 1000,
-    "4H": 4 * 60 * 60 * 1000,
-    "1D": 24 * 60 * 60 * 1000,
-    "1W": 7 * 24 * 60 * 60 * 1000
-  }[timeframe];
-
-  if (!duration) return candles;
-
-  const last = candles[candles.length - 1];
-
-  if (Date.now() - last.time < duration) {
-    return candles.slice(0, -1);
-  }
-
-  return candles;
-}
-
-function sma(values, period) {
-  if (values.length < period) return null;
-
-  const slice = values.slice(-period);
-
-  return slice.reduce(
-    (sum, value) => sum + value,
-    0
-  ) / period;
-}
-
-function ema(values, period) {
-  if (values.length < period) return null;
-
-  const multiplier = 2 / (period + 1);
-
-  let result =
-    values
-      .slice(0, period)
-      .reduce((a, b) => a + b, 0) / period;
-
-  for (let i = period; i < values.length; i++) {
-    result =
-      (values[i] - result) * multiplier + result;
-  }
-
-  return result;
-}
-
-function calculateATR(candles, period = 14) {
-  if (candles.length < period + 1) return null;
-
-  const trs = [];
-
-  for (let i = 1; i < candles.length; i++) {
-    const current = candles[i];
-    const previous = candles[i - 1];
-
-    trs.push(
-      Math.max(
-        current.high - current.low,
-        Math.abs(current.high - previous.close),
-        Math.abs(current.low - previous.close)
-      )
-    );
-  }
-
-  return sma(trs, period);
-}
-
-function calculateAO(candles) {
-  if (candles.length < 34) return null;
-
-  const medianPrices = candles.map(
-    c => (c.high + c.low) / 2
-  );
-
-  const fast = sma(medianPrices, 5);
-  const slow = sma(medianPrices, 34);
-
-  if (fast == null || slow == null) return null;
-
-  return fast - slow;
-}
-
-function basicAnalysis(candles) {
-  if (candles.length < 50) {
-    throw new Error("Not enough candles for analysis.");
-  }
-
-  const closes = candles.map(c => c.close);
-
-  const price = closes.at(-1);
-
-  const ema20 = ema(closes, 20);
-  const ema50 = ema(closes, 50);
-  const ema200 = ema(closes, 200);
-
-  const atr = calculateATR(candles);
-  const ao = calculateAO(candles);
-
-  let direction = "NEUTRAL";
-
-  if (ema20 != null && ema50 != null) {
-    if (ema20 > ema50) direction = "BULLISH";
-    if (ema20 < ema50) direction = "BEARISH";
-  }
-
-  let strength = "WEAK";
-
-  if (ema20 != null && ema50 != null && atr != null) {
-    const separation =
-      Math.abs(ema20 - ema50) / atr;
-
-    if (separation >= 1.5) {
-      strength = "STRONG";
-    } else if (separation >= 0.75) {
-      strength = "MODERATE";
-    }
-  }
-
-  return {
-    price,
-    direction,
-    strength,
-    ema20,
-    ema50,
-    ema200,
-    atr,
-    ao,
-    candles: candles.length
-  };
-}
-
-function formatNumber(value) {
-  if (value == null || !Number.isFinite(value)) {
-    return "N/A";
-  }
-
-  if (Math.abs(value) >= 100) {
-    return value.toFixed(2);
-  }
-
-  if (Math.abs(value) >= 1) {
-    return value.toFixed(5);
-  }
-
-  return value.toFixed(8);
-}
-
-async function handleAnalysis(symbol, timeframe) {
-  let candles = await getYahooData(symbol, timeframe);
+async function handleAnalysis(symbol, timeframe, env) {
+  let candles = await getYahooData(symbol, timeframe, env);
 
   candles = removeIncompleteCandle(
     candles,
@@ -369,7 +209,7 @@ export default {
           ).toUpperCase();
 
         const result =
-          await handleAnalysis(symbol, timeframe);
+          await handleAnalysis(symbol, timeframe, env);
 
         return new Response(result, {
           headers: {
@@ -1092,7 +932,8 @@ async function answerTradingRequest(text) {
 
   let candles = await getYahooData(
     request.symbol,
-    request.timeframe
+    request.timeframe,
+    env
   );
 
   candles = removeIncompleteCandle(
