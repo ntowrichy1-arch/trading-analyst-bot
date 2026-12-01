@@ -692,6 +692,136 @@ function getPremiumDiscount(candles) {
   };
 }
 
+
+function sma(values, period) {
+  if (!values || values.length < period) {
+    return null;
+  }
+
+  const slice = values.slice(-period);
+
+  return slice.reduce((sum, value) => sum + value, 0) / period;
+}
+
+function ema(values, period) {
+  if (!values || values.length < period) {
+    return null;
+  }
+
+  const multiplier = 2 / (period + 1);
+
+  let result =
+    values
+      .slice(0, period)
+      .reduce((sum, value) => sum + value, 0) / period;
+
+  for (let i = period; i < values.length; i++) {
+    result =
+      (values[i] - result) * multiplier + result;
+  }
+
+  return result;
+}
+
+function calculateATR(candles, period = 14) {
+  if (!candles || candles.length < period + 1) {
+    return null;
+  }
+
+  const trueRanges = [];
+
+  for (let i = 1; i < candles.length; i++) {
+    const current = candles[i];
+    const previous = candles[i - 1];
+
+    const tr = Math.max(
+      current.high - current.low,
+      Math.abs(current.high - previous.close),
+      Math.abs(current.low - previous.close)
+    );
+
+    trueRanges.push(tr);
+  }
+
+  return sma(trueRanges, period);
+}
+
+function calculateAO(candles) {
+  if (!candles || candles.length < 34) {
+    return null;
+  }
+
+  const medianPrices = candles.map(
+    candle => (candle.high + candle.low) / 2
+  );
+
+  const fast = sma(medianPrices, 5);
+  const slow = sma(medianPrices, 34);
+
+  if (fast === null || slow === null) {
+    return null;
+  }
+
+  return fast - slow;
+}
+
+function basicAnalysis(candles) {
+  if (!candles || candles.length === 0) {
+    throw new Error("Not enough price data");
+  }
+
+  const closes = candles.map(candle => candle.close);
+  const price = closes[closes.length - 1];
+
+  const ema20 = ema(closes, 20);
+  const ema50 = ema(closes, 50);
+  const ema200 = ema(closes, 200);
+
+  const atr = calculateATR(candles, 14);
+  const ao = calculateAO(candles);
+
+  let direction = "NEUTRAL";
+  let strength = "WEAK";
+
+  if (ema20 !== null && ema50 !== null) {
+    if (ema20 > ema50) {
+      direction = "BULLISH";
+    } else if (ema20 < ema50) {
+      direction = "BEARISH";
+    }
+  }
+
+  if (
+    ema20 !== null &&
+    ema50 !== null &&
+    atr !== null &&
+    atr > 0
+  ) {
+    const separation =
+      Math.abs(ema20 - ema50) / atr;
+
+    if (separation >= 1.0) {
+      strength = "STRONG";
+    } else if (separation >= 0.4) {
+      strength = "MODERATE";
+    } else {
+      strength = "WEAK";
+    }
+  }
+
+  return {
+    price,
+    direction,
+    strength,
+    ema20,
+    ema50,
+    ema200,
+    atr,
+    ao,
+    candles: candles.length
+  };
+}
+
 function fullAnalysis(candles) {
   const basic = basicAnalysis(candles);
   const levels = findSupportResistance(candles);
