@@ -189,7 +189,7 @@ async function handleAnalysis(symbol, timeframe, env) {
 }
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     try {
       const url = new URL(request.url);
 
@@ -912,7 +912,7 @@ function parseTradingRequest(text) {
   };
 }
 
-async function answerTradingRequest(text) {
+async function answerTradingRequest(text, env) {
   const request = parseTradingRequest(text);
 
   if (!request.symbol) {
