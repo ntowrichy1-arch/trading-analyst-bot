@@ -2267,7 +2267,7 @@ function parseWatchRequest(text) {
   const input = text.trim().replace(/\s+/g, " ");
 
   const pullbackEndMatch = input.match(
-    /^(?:watch|alert(?:\s+me)?(?:\s+when)?)\s+([A-Za-z0-9._/-]+)\s+(5M|15M|1H|2H|4H|1D|1W)\s+(bullish|bearish)\s+pullback\s+ends?$/i
+    /^(?:watch|alert(?:\s+me)?(?:\s+when)?|send\s+me\s+(?:a\s+)?signal\s+when)\s+([A-Za-z0-9._/-]+)\s+(5M|15M|1H|2H|4H|1D|1W)\s+(bullish|bearish)\s+pullback\s+ends?$/i
   );
 
   if (pullbackEndMatch) {
