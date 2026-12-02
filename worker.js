@@ -1998,9 +1998,12 @@ async function answerTradingRequest(
   const requestType =
     detectRequestType(text);
 
+  const explicitTimeframe =
+    /(?:5M|15M|1H|2H|4H|1D|1W)/i.test(text);
+
   if (
     requestType === "analysis" &&
-    !extractTimeframe(text)
+    !explicitTimeframe
   ) {
     const mtf =
       await multiTimeframeAnalysis(
