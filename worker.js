@@ -368,92 +368,6 @@ function calculateMACD(candles) {
 }
 
 
-function getStructure(candles) {
-  if (!candles || candles.length < 10) {
-    return {
-      structure: "UNCONFIRMED",
-      highStructure: "UNCONFIRMED",
-      lowStructure: "UNCONFIRMED",
-      direction: "NEUTRAL"
-    };
-  }
-
-  const highs = getSwingHighs(candles);
-  const lows = getSwingLows(candles);
-
-  const recentHighs = highs.slice(-4);
-  const recentLows = lows.slice(-4);
-
-  let highStructure = "UNCONFIRMED";
-  let lowStructure = "UNCONFIRMED";
-
-  if (recentHighs.length >= 2) {
-    const previous =
-      recentHighs[recentHighs.length - 2].price;
-
-    const current =
-      recentHighs[recentHighs.length - 1].price;
-
-    highStructure =
-      current > previous
-        ? "HH"
-        : current < previous
-          ? "LH"
-          : "EQUAL";
-  }
-
-  if (recentLows.length >= 2) {
-    const previous =
-      recentLows[recentLows.length - 2].price;
-
-    const current =
-      recentLows[recentLows.length - 1].price;
-
-    lowStructure =
-      current > previous
-        ? "HL"
-        : current < previous
-          ? "LL"
-          : "EQUAL";
-  }
-
-  let structure = "UNCONFIRMED";
-  let direction = "NEUTRAL";
-
-  if (
-    highStructure === "HH" &&
-    lowStructure === "HL"
-  ) {
-    structure = "BULLISH";
-    direction = "BULLISH";
-  } else if (
-    highStructure === "LH" &&
-    lowStructure === "LL"
-  ) {
-    structure = "BEARISH";
-    direction = "BEARISH";
-  } else if (
-    highStructure === "HH" ||
-    lowStructure === "HL"
-  ) {
-    structure = "DEVELOPING BULLISH";
-    direction = "BULLISH";
-  } else if (
-    highStructure === "LH" ||
-    lowStructure === "LL"
-  ) {
-    structure = "DEVELOPING BEARISH";
-    direction = "BEARISH";
-  }
-
-  return {
-    structure,
-    highStructure,
-    lowStructure,
-    direction
-  };
-}
-
 function getSwingHighs(candles, left = 2, right = 2) {
   const swings = [];
 
@@ -548,22 +462,16 @@ function clusterLevels(levels, tolerance) {
   }
 
   /*
-   * Automatically scale clustering tolerance to price.
-   * This keeps the calculation useful across forex,
-   * crypto, stocks, indices and commodities.
+   * Automatic tolerance keeps S/R clustering
+   * appropriate for different asset price scales.
    */
   const referencePrice =
     sorted[Math.floor(sorted.length / 2)];
 
-  const autoTolerance =
-    referencePrice > 0
-      ? referencePrice * 0.0005
-      : 0;
-
   const effectiveTolerance =
     Number.isFinite(tolerance) && tolerance > 0
       ? tolerance
-      : autoTolerance;
+      : Math.abs(referencePrice) * 0.0005;
 
   const clusters = [];
 
@@ -588,7 +496,7 @@ function clusterLevels(levels, tolerance) {
         ) /
         (last.count + 1);
 
-      last.count += 1;
+      last.count++;
     }
   }
 
@@ -598,161 +506,43 @@ function clusterLevels(levels, tolerance) {
 }
 
 function findSupportResistance(candles) {
-  if (!candles || candles.length < 20) {
-    return {
-      support: null,
-      resistance: null,
-      supports: [],
-      resistances: []
-    };
-  }
-
-  const price =
-    Number(candles[candles.length - 1].close);
-
-  if (!Number.isFinite(price) || price <= 0) {
-    return {
-      support: null,
-      resistance: null,
-      supports: [],
-      resistances: []
-    };
-  }
-
-  /*
-   * The same function works for every timeframe because
-   * it analyzes the candles supplied for that timeframe.
-   */
+  const price = candles[candles.length - 1].close;
 
   const highs = getSwingHighs(candles);
   const lows = getSwingLows(candles);
 
-  let supportCandidates =
-    lows
-      .map(x => Number(x.price))
-      .filter(x => Number.isFinite(x) && x < price);
+  const supports = clusterLevels(
+    lows.map(x => x.price)
+  );
 
-  let resistanceCandidates =
-    highs
-      .map(x => Number(x.price))
-      .filter(x => Number.isFinite(x) && x > price);
+  const resistances = clusterLevels(
+    highs.map(x => x.price)
+  );
 
-  /*
-   * Minimum meaningful distance.
-   * This prevents a candle high/low that is only a tiny
-   * fraction away from price from being called S/R.
-   */
-  const minimumDistance = price * 0.0005;
+  const supportLevels = supports
+    .filter(level => level < price)
+    .sort((a, b) => b - a);
 
-  supportCandidates =
-    supportCandidates.filter(
-      level => price - level >= minimumDistance
-    );
+  const resistanceLevels = resistances
+    .filter(level => level > price)
+    .sort((a, b) => a - b);
 
-  resistanceCandidates =
-    resistanceCandidates.filter(
-      level => level - price >= minimumDistance
-    );
+  const support = supportLevels.length
+    ? supportLevels[0]
+    : null;
 
-  /*
-   * If swing levels are insufficient, use recent
-   * candle extremes, but apply the same distance filter.
-   */
-  if (supportCandidates.length === 0) {
-    supportCandidates =
-      candles
-        .slice(-50)
-        .map(c => Number(c.low))
-        .filter(
-          level =>
-            Number.isFinite(level) &&
-            level < price &&
-            price - level >= minimumDistance
-        );
-  }
+  const resistance = resistanceLevels.length
+    ? resistanceLevels[0]
+    : null;
 
-  if (resistanceCandidates.length === 0) {
-    resistanceCandidates =
-      candles
-        .slice(-50)
-        .map(c => Number(c.high))
-        .filter(
-          level =>
-            Number.isFinite(level) &&
-            level > price &&
-            level - price >= minimumDistance
-        );
-  }
-
-  let supports =
-    clusterLevels(supportCandidates)
-      .filter(
-        level =>
-          level < price &&
-          price - level >= minimumDistance
-      )
-      .sort((a, b) => b - a);
-
-  let resistances =
-    clusterLevels(resistanceCandidates)
-      .filter(
-        level =>
-          level > price &&
-          level - price >= minimumDistance
-      )
-      .sort((a, b) => a - b);
-
-  /*
-   * Final fallback using broader recent extremes.
-   */
-  if (supports.length === 0) {
-    const lows =
-      candles
-        .slice(-100)
-        .map(c => Number(c.low))
-        .filter(
-          level =>
-            Number.isFinite(level) &&
-            level < price &&
-            price - level >= minimumDistance
-        )
-        .sort((a, b) => b - a);
-
-    if (lows.length) {
-      supports = [lows[0]];
-    }
-  }
-
-  if (resistances.length === 0) {
-    const highs =
-      candles
-        .slice(-100)
-        .map(c => Number(c.high))
-        .filter(
-          level =>
-            Number.isFinite(level) &&
-            level > price &&
-            level - price >= minimumDistance
-        )
-        .sort((a, b) => a - b);
-
-    if (highs.length) {
-      resistances = [highs[0]];
-    }
-  }
+  const mainSupports = supportLevels.slice(0, 3);
+  const mainResistances = resistanceLevels.slice(0, 3);
 
   return {
-    support:
-      supports.length ? supports[0] : null,
-
-    resistance:
-      resistances.length ? resistances[0] : null,
-
-    supports:
-      supports.slice(0, 3),
-
-    resistances:
-      resistances.slice(0, 3)
+    support,
+    resistance,
+    supports: mainSupports,
+    resistances: mainResistances
   };
 }
 
