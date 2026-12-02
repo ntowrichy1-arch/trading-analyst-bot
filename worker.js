@@ -627,43 +627,108 @@ function detectDirectionalChange(candles) {
 
 
 function findSupportResistance(candles) {
-  const price = candles[candles.length - 1].close;
+  if (!candles || candles.length < 5) {
+    return {
+      support: null,
+      resistance: null,
+      supports: [],
+      resistances: []
+    };
+  }
 
-  const highs = getSwingHighs(candles);
-  const lows = getSwingLows(candles);
+  const price =
+    Number(candles[candles.length - 1].close);
 
-  const supports = clusterLevels(
-    lows.map(x => x.price)
-  );
+  const highs =
+    getSwingHighs(candles);
 
-  const resistances = clusterLevels(
-    highs.map(x => x.price)
-  );
+  const lows =
+    getSwingLows(candles);
 
-  const supportLevels = supports
-    .filter(level => level < price)
-    .sort((a, b) => b - a);
+  let supportCandidates =
+    lows
+      .map(x => Number(x.price))
+      .filter(x => Number.isFinite(x) && x < price);
 
-  const resistanceLevels = resistances
-    .filter(level => level > price)
-    .sort((a, b) => a - b);
+  let resistanceCandidates =
+    highs
+      .map(x => Number(x.price))
+      .filter(x => Number.isFinite(x) && x > price);
 
-  const support = supportLevels.length
-    ? supportLevels[0]
-    : null;
+  /*
+   * Fallback:
+   * If swing detection does not produce usable levels,
+   * use recent candle lows/highs instead.
+   */
+  if (supportCandidates.length === 0) {
+    supportCandidates =
+      candles
+        .slice(-50)
+        .map(c => Number(c.low))
+        .filter(x => Number.isFinite(x) && x < price);
+  }
 
-  const resistance = resistanceLevels.length
-    ? resistanceLevels[0]
-    : null;
+  if (resistanceCandidates.length === 0) {
+    resistanceCandidates =
+      candles
+        .slice(-50)
+        .map(c => Number(c.high))
+        .filter(x => Number.isFinite(x) && x > price);
+  }
 
-  const mainSupports = supportLevels.slice(0, 3);
-  const mainResistances = resistanceLevels.slice(0, 3);
+  const supports =
+    clusterLevels(supportCandidates)
+      .filter(level => level < price)
+      .sort((a, b) => b - a);
+
+  const resistances =
+    clusterLevels(resistanceCandidates)
+      .filter(level => level > price)
+      .sort((a, b) => a - b);
+
+  /*
+   * Final safety fallback:
+   * Use the nearest recent low/high if clustering
+   * produced no levels.
+   */
+  if (supports.length === 0) {
+    const recentLows =
+      candles
+        .slice(-20)
+        .map(c => Number(c.low))
+        .filter(x => Number.isFinite(x) && x < price)
+        .sort((a, b) => b - a);
+
+    if (recentLows.length) {
+      supports.push(recentLows[0]);
+    }
+  }
+
+  if (resistances.length === 0) {
+    const recentHighs =
+      candles
+        .slice(-20)
+        .map(c => Number(c.high))
+        .filter(x => Number.isFinite(x) && x > price)
+        .sort((a, b) => a - b);
+
+    if (recentHighs.length) {
+      resistances.push(recentHighs[0]);
+    }
+  }
 
   return {
-    support,
-    resistance,
-    supports: mainSupports,
-    resistances: mainResistances
+    support: supports.length
+      ? supports[0]
+      : null,
+
+    resistance: resistances.length
+      ? resistances[0]
+      : null,
+
+    supports: supports.slice(0, 3),
+
+    resistances: resistances.slice(0, 3)
   };
 }
 
