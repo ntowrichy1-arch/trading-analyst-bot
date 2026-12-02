@@ -2033,6 +2033,7 @@ async function answerTradingRequest(
       `15M Trend: ${formatDirection(m15.basic?.direction)}`,
       `15M Structure: ${formatDirection(m15.structure?.direction)}`,
       "",
+      `🎯 SETUP QUALITY: ${mtf.decision === "BUY" || mtf.decision === "SELL" ? "HIGH" : "DEVELOPING"}`,
       `🚦 FINAL DECISION: ${mtf.decision}`
     ].join("\n");
   }
