@@ -368,6 +368,92 @@ function calculateMACD(candles) {
 }
 
 
+function getStructure(candles) {
+  if (!candles || candles.length < 10) {
+    return {
+      structure: "UNCONFIRMED",
+      highStructure: "UNCONFIRMED",
+      lowStructure: "UNCONFIRMED",
+      direction: "NEUTRAL"
+    };
+  }
+
+  const highs = getSwingHighs(candles);
+  const lows = getSwingLows(candles);
+
+  const recentHighs = highs.slice(-4);
+  const recentLows = lows.slice(-4);
+
+  let highStructure = "UNCONFIRMED";
+  let lowStructure = "UNCONFIRMED";
+
+  if (recentHighs.length >= 2) {
+    const previous =
+      recentHighs[recentHighs.length - 2].price;
+
+    const current =
+      recentHighs[recentHighs.length - 1].price;
+
+    highStructure =
+      current > previous
+        ? "HH"
+        : current < previous
+          ? "LH"
+          : "EQUAL";
+  }
+
+  if (recentLows.length >= 2) {
+    const previous =
+      recentLows[recentLows.length - 2].price;
+
+    const current =
+      recentLows[recentLows.length - 1].price;
+
+    lowStructure =
+      current > previous
+        ? "HL"
+        : current < previous
+          ? "LL"
+          : "EQUAL";
+  }
+
+  let structure = "UNCONFIRMED";
+  let direction = "NEUTRAL";
+
+  if (
+    highStructure === "HH" &&
+    lowStructure === "HL"
+  ) {
+    structure = "BULLISH";
+    direction = "BULLISH";
+  } else if (
+    highStructure === "LH" &&
+    lowStructure === "LL"
+  ) {
+    structure = "BEARISH";
+    direction = "BEARISH";
+  } else if (
+    highStructure === "HH" ||
+    lowStructure === "HL"
+  ) {
+    structure = "DEVELOPING BULLISH";
+    direction = "BULLISH";
+  } else if (
+    highStructure === "LH" ||
+    lowStructure === "LL"
+  ) {
+    structure = "DEVELOPING BEARISH";
+    direction = "BEARISH";
+  }
+
+  return {
+    structure,
+    highStructure,
+    lowStructure,
+    direction
+  };
+}
+
 function getSwingHighs(candles, left = 2, right = 2) {
   const swings = [];
 
