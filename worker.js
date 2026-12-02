@@ -1,283 +1,395 @@
 const TWELVE_DATA = "https://api.twelvedata.com/time_series";
 
-function normalizeSymbolForTwelveData(symbol) {
-  const s = symbol.toUpperCase();
-
-  const forex = {
-    "EURUSD=X": "EUR/USD",
-    "GBPUSD=X": "GBP/USD",
-    "USDJPY=X": "USD/JPY",
-    "USDCHF=X": "USD/CHF",
-    "AUDUSD=X": "AUD/USD",
-    "USDCAD=X": "USD/CAD",
-    "NZDUSD=X": "NZD/USD",
-    "EURGBP=X": "EUR/GBP",
-    "EURAUD=X": "EUR/AUD",
-    "EURCAD=X": "EUR/CAD",
-    "EURCHF=X": "EUR/CHF",
-    "EURJPY=X": "EUR/JPY",
-    "GBPAUD=X": "GBP/AUD",
-    "GBPCAD=X": "GBP/CAD",
-    "GBPCHF=X": "GBP/CHF",
-    "GBPJPY=X": "GBP/JPY",
-    "AUDCAD=X": "AUD/CAD",
-    "AUDCHF=X": "AUD/CHF",
-    "AUDJPY=X": "AUD/JPY",
-    "CADCHF=X": "CAD/CHF",
-    "CADJPY=X": "CAD/JPY",
-    "CHFJPY=X": "CHF/JPY",
-    "NZDCAD=X": "NZD/CAD",
-    "NZDCHF=X": "NZD/CHF",
-    "NZDJPY=X": "NZD/JPY"
-  };
-
-  if (forex[s]) return forex[s];
-
-  if (/^[A-Z]{6}$/.test(s)) {
-    return s.slice(0, 3) + "/" + s.slice(3);
-  }
-
-  const crypto = {
-    "BTC-USD": "BTC/USD",
-    "BTCUSD": "BTC/USD",
-    "ETH-USD": "ETH/USD",
-    "ETHUSD": "ETH/USD",
-    "SOL-USD": "SOL/USD",
-    "SOLUSD": "SOL/USD",
-    "XRP-USD": "XRP/USD",
-    "XRPUSD": "XRP/USD"
-  };
-
-  return crypto[s] || s;
-}
-
-const intervalSettings = {
-  "5M":  { interval: "5min",  outputsize: 500 },
-  "15M": { interval: "15min", outputsize: 500 },
-  "1H":  { interval: "1h",    outputsize: 500 },
-  "2H":  { interval: "1h",    outputsize: 500 },
-  "4H":  { interval: "1h",    outputsize: 500 },
-  "1D":  { interval: "1day",  outputsize: 500 },
-  "1W":  { interval: "1week", outputsize: 500 }
+const TIMEFRAMES = {
+  "5M":  { interval: "5min",  minutes: 5 },
+  "15M": { interval: "15min", minutes: 15 },
+  "1H":  { interval: "1h",    minutes: 60 },
+  "2H":  { interval: "1h",    minutes: 120 },
+  "4H":  { interval: "1h",    minutes: 240 },
+  "1D":  { interval: "1day",  minutes: 1440 },
+  "1W":  { interval: "1week", minutes: 10080 }
 };
 
-async function getYahooData(symbol, timeframe, env) {
-  if (!env || !env.TWELVE_DATA_API_KEY) {
-    throw new Error("TWELVE_DATA_API_KEY is not configured");
-  }
+const FOREX_PAIRS = {
+  EURUSD: "EUR/USD",
+  GBPUSD: "GBP/USD",
+  USDJPY: "USD/JPY",
+  USDCHF: "USD/CHF",
+  AUDUSD: "AUD/USD",
+  USDCAD: "USD/CAD",
+  NZDUSD: "NZD/USD",
+  EURGBP: "EUR/GBP",
+  EURAUD: "EUR/AUD",
+  EURCAD: "EUR/CAD",
+  EURCHF: "EUR/CHF",
+  EURJPY: "EUR/JPY",
+  GBPAUD: "GBP/AUD",
+  GBPCAD: "GBP/CAD",
+  GBPCHF: "GBP/CHF",
+  GBPJPY: "GBP/JPY",
+  AUDCAD: "AUD/CAD",
+  AUDCHF: "AUD/CHF",
+  AUDJPY: "AUD/JPY",
+  CADCHF: "CAD/CHF",
+  CADJPY: "CAD/JPY",
+  CHFJPY: "CHF/JPY",
+  NZDCAD: "NZD/CAD",
+  NZDCHF: "NZD/CHF",
+  NZDJPY: "NZD/JPY"
+};
 
-  const setting = intervalSettings[timeframe] || intervalSettings["1H"];
-  const twelveSymbol = normalizeSymbolForTwelveData(symbol);
-
-  const url = new URL(TWELVE_DATA);
-  url.searchParams.set("symbol", twelveSymbol);
-  url.searchParams.set("interval", setting.interval);
-  url.searchParams.set("outputsize", String(setting.outputsize));
-  url.searchParams.set("timezone", "UTC");
-
-  const response = await fetch(url.toString(), {
-    headers: {
-      "Authorization": "apikey " + env.TWELVE_DATA_API_KEY
-    }
-  });
-
-  if (!response.ok) {
-    throw new Error("Twelve Data error: " + response.status);
-  }
-
-  const data = await response.json();
-
-  if (data.status === "error" || !data.values) {
-    throw new Error(data.message || "Twelve Data returned no price data");
-  }
-
-  let candles = data.values.reverse().map(row => ({
-    time: new Date(row.datetime.replace(" ", "T") + "Z").getTime(),
-    open: Number(row.open),
-    high: Number(row.high),
-    low: Number(row.low),
-    close: Number(row.close),
-    volume: Number(row.volume || 0)
-  }));
-
-  if (timeframe === "2H" || timeframe === "4H") {
-    const hours = timeframe === "2H" ? 2 : 4;
-    const intervalMs = hours * 60 * 60 * 1000;
-    const grouped = [];
-
-    for (const candle of candles) {
-      const bucket = Math.floor(candle.time / intervalMs) * intervalMs;
-      let last = grouped[grouped.length - 1];
-
-      if (!last || last.time !== bucket) {
-        grouped.push({
-          time: bucket,
-          open: candle.open,
-          high: candle.high,
-          low: candle.low,
-          close: candle.close,
-          volume: candle.volume
-        });
-      } else {
-        last.high = Math.max(last.high, candle.high);
-        last.low = Math.min(last.low, candle.low);
-        last.close = candle.close;
-        last.volume += candle.volume;
-      }
-    }
-
-    candles = grouped;
-  }
-
-  return candles;
-}
-
-function removeIncompleteCandle(candles, timeframe) {
-  if (!candles || candles.length < 2) {
-    return candles;
-  }
-
-  const intervalMs = {
-    "5M": 5 * 60 * 1000,
-    "15M": 15 * 60 * 1000,
-    "1H": 60 * 60 * 1000,
-    "2H": 2 * 60 * 60 * 1000,
-    "4H": 4 * 60 * 60 * 1000,
-    "1D": 24 * 60 * 60 * 1000,
-    "1W": 7 * 24 * 60 * 60 * 1000
-  }[timeframe];
-
-  if (!intervalMs) {
-    return candles;
-  }
-
-  const now = Date.now();
-  const last = candles[candles.length - 1];
-
-  if (last && now - last.time < intervalMs) {
-    return candles.slice(0, -1);
-  }
-
-  return candles;
-}
+const CRYPTO = {
+  BTC: "BTC/USD",
+  BTCUSD: "BTC/USD",
+  ETH: "ETH/USD",
+  ETHUSD: "ETH/USD",
+  SOL: "SOL/USD",
+  SOLUSD: "SOL/USD",
+  XRP: "XRP/USD",
+  XRPUSD: "XRP/USD"
+};
 
 function normalizeSymbol(input) {
-  const s = input.trim().toUpperCase();
+  let s = String(input || "").trim().toUpperCase();
 
-  const crypto = {
-    BTC: "BTC-USD",
-    BTCUSD: "BTC-USD",
-    ETH: "ETH-USD",
-    ETHUSD: "ETH-USD",
-    SOL: "SOL-USD",
-    SOLUSD: "SOL-USD",
-    XRP: "XRP-USD",
-    XRPUSD: "XRP-USD"
-  };
+  s = s.replace(/[?.,!]+$/, "");
 
-  if (crypto[s]) return crypto[s];
+  if (s.endsWith("=X")) {
+    s = s.slice(0, -2);
+  }
+
+  if (FOREX_PAIRS[s]) return FOREX_PAIRS[s];
+  if (CRYPTO[s]) return CRYPTO[s];
 
   if (/^[A-Z]{6}$/.test(s)) {
-    return `${s}=X`;
+    return `${s.slice(0, 3)}/${s.slice(3)}`;
+  }
+
+  if (s.includes("/")) return s;
+
+  return s;
+}
+
+function displaySymbol(symbol) {
+  const s = String(symbol || "").toUpperCase();
+
+  for (const [key, value] of Object.entries(FOREX_PAIRS)) {
+    if (value === s) return key;
+  }
+
+  for (const [key, value] of Object.entries(CRYPTO)) {
+    if (value === s) return key;
   }
 
   return s;
 }
 
+function normalizeTimeframe(input) {
+  const s = String(input || "1H")
+    .toUpperCase()
+    .replace(/\s+/g, "");
 
+  const aliases = {
+    "5": "5M",
+    "5M": "5M",
+    "15": "15M",
+    "15M": "15M",
+    "1H": "1H",
+    "1HR": "1H",
+    "1HOUR": "1H",
+    "2H": "2H",
+    "2HR": "2H",
+    "4H": "4H",
+    "4HR": "4H",
+    "1D": "1D",
+    "DAILY": "1D",
+    "1DAY": "1D",
+    "1W": "1W",
+    "WEEKLY": "1W",
+    "1WEEK": "1W"
+  };
 
-
-async function handleAnalysis(symbol, timeframe, env) {
-  let candles = await getYahooData(symbol, timeframe, env);
-
-  candles = removeIncompleteCandle(
-    candles,
-    timeframe
-  );
-
-  const analysis = basicAnalysis(candles);
-
-  return [
-    "TRADING ANALYSIS",
-    "==============================",
-    `ASSET       : ${symbol.toUpperCase()}`,
-    `TIMEFRAME   : ${timeframe}`,
-    "",
-    `PRICE       : ${formatNumber(analysis.price)}`,
-    `DIRECTION   : ${analysis.direction}`,
-    `STRENGTH    : ${analysis.strength}`,
-    `EMA 20      : ${formatNumber(analysis.ema20)}`,
-    `EMA 50      : ${formatNumber(analysis.ema50)}`,
-    `EMA 200     : ${formatNumber(analysis.ema200)}`,
-    `ATR         : ${formatNumber(analysis.atr)}`,
-    `AO          : ${formatNumber(analysis.ao)}`,
-    `CANDLES     : ${analysis.candles}`,
-    "",
-    "Trading analysis engine online."
-  ].join("\n");
+  return aliases[s] || "1H";
 }
 
-export default {
-  async fetch(request, env) {
-    try {
-      const url = new URL(request.url);
+function formatNumber(value) {
+  if (
+    value === null ||
+    value === undefined ||
+    !Number.isFinite(Number(value))
+  ) {
+    return "N/A";
+  }
 
-      if (url.pathname === "/") {
-        return new Response(
-          "Trading Analyst Bot is running."
+  const n = Number(value);
+
+  if (Math.abs(n) >= 1000) return n.toFixed(2);
+  if (Math.abs(n) >= 100) return n.toFixed(3);
+  if (Math.abs(n) >= 10) return n.toFixed(4);
+  if (Math.abs(n) >= 1) return n.toFixed(5);
+
+  return n.toFixed(6);
+}
+
+function average(values) {
+  if (!values || !values.length) return null;
+
+  return values.reduce(
+    (sum, value) => sum + value,
+    0
+  ) / values.length;
+}
+
+function sma(values, period) {
+  if (!values || values.length < period) {
+    return null;
+  }
+
+  return average(values.slice(-period));
+}
+
+function ema(values, period) {
+  if (!values || values.length < period) {
+    return null;
+  }
+
+  const multiplier = 2 / (period + 1);
+
+  let result = average(
+    values.slice(0, period)
+  );
+
+  for (let i = period; i < values.length; i++) {
+    result =
+      ((values[i] - result) * multiplier) +
+      result;
+  }
+
+  return result;
+}
+
+function calculateATR(candles, period = 14) {
+  if (!candles || candles.length < period + 1) {
+    return null;
+  }
+
+  const trueRanges = [];
+
+  for (let i = 1; i < candles.length; i++) {
+    const current = candles[i];
+    const previous = candles[i - 1];
+
+    trueRanges.push(
+      Math.max(
+        current.high - current.low,
+        Math.abs(
+          current.high - previous.close
+        ),
+        Math.abs(
+          current.low - previous.close
+        )
+      )
+    );
+  }
+
+  return sma(trueRanges, period);
+}
+
+function calculateAO(candles) {
+  if (!candles || candles.length < 34) {
+    return null;
+  }
+
+  const medianPrices = candles.map(
+    candle =>
+      (candle.high + candle.low) / 2
+  );
+
+  const fast = sma(medianPrices, 5);
+  const slow = sma(medianPrices, 34);
+
+  if (fast === null || slow === null) {
+    return null;
+  }
+
+  return fast - slow;
+}
+
+function calculateRSI(candles, period = 14) {
+  if (!candles || candles.length < period + 1) {
+    return null;
+  }
+
+  const closes = candles.map(
+    candle => candle.close
+  );
+
+  let gains = 0;
+  let losses = 0;
+
+  for (let i = 1; i <= period; i++) {
+    const change =
+      closes[i] - closes[i - 1];
+
+    if (change > 0) gains += change;
+    if (change < 0) losses += Math.abs(change);
+  }
+
+  let averageGain = gains / period;
+  let averageLoss = losses / period;
+
+  for (
+    let i = period + 1;
+    i < closes.length;
+    i++
+  ) {
+    const change =
+      closes[i] - closes[i - 1];
+
+    const gain =
+      Math.max(change, 0);
+
+    const loss =
+      Math.max(-change, 0);
+
+    averageGain =
+      (
+        averageGain * (period - 1) +
+        gain
+      ) / period;
+
+    averageLoss =
+      (
+        averageLoss * (period - 1) +
+        loss
+      ) / period;
+  }
+
+  if (averageLoss === 0) {
+    return 100;
+  }
+
+  const rs =
+    averageGain / averageLoss;
+
+  return 100 - (100 / (1 + rs));
+}
+
+function calculateMACD(candles) {
+  if (!candles || candles.length < 35) {
+    return {
+      macd: null,
+      signal: null,
+      histogram: null,
+      direction: "N/A"
+    };
+  }
+
+  const closes = candles.map(
+    candle => candle.close
+  );
+
+  const fastEMA = [];
+  const slowEMA = [];
+
+  let fast = null;
+  let slow = null;
+
+  for (let i = 0; i < closes.length; i++) {
+
+    if (i === 11) {
+      fast =
+        average(
+          closes.slice(0, 12)
         );
-      }
+    } else if (i > 11) {
+      fast =
+        (
+          (closes[i] - fast) *
+          (2 / 13)
+        ) + fast;
+    }
 
-      if (url.pathname === "/test") {
-        const symbol =
-          url.searchParams.get("symbol") || "EURUSD";
+    if (i === 25) {
+      slow =
+        average(
+          closes.slice(0, 26)
+        );
+    } else if (i > 25) {
+      slow =
+        (
+          (closes[i] - slow) *
+          (2 / 27)
+        ) + slow;
+    }
 
-        const timeframe =
-          (
-            url.searchParams.get("tf") || "1H"
-          ).toUpperCase();
-
-        const result =
-          await handleAnalysis(symbol, timeframe, env);
-
-        return new Response(result, {
-          headers: {
-            "Content-Type":
-              "text/plain; charset=utf-8"
-          }
-        });
-      }
-
-      return new Response("Not found", {
-        status: 404
-      });
-
-    } catch (error) {
-      return new Response(
-        `ERROR: ${error.message}`,
-        { status: 500 }
-      );
+    if (
+      fast !== null &&
+      slow !== null
+    ) {
+      fastEMA.push(fast);
+      slowEMA.push(slow);
     }
   }
-};
+
+  const macdValues =
+    fastEMA.map(
+      (value, index) =>
+        value - slowEMA[index]
+    );
+
+  const macd =
+    macdValues[macdValues.length - 1];
+
+  const signal =
+    ema(macdValues, 9);
+
+  const histogram =
+    signal === null
+      ? null
+      : macd - signal;
+
+  let direction = "NEUTRAL";
+
+  if (histogram !== null) {
+    if (histogram > 0) {
+      direction = "BULLISH";
+    } else if (histogram < 0) {
+      direction = "BEARISH";
+    }
+  }
+
+  return {
+    macd,
+    signal,
+    histogram,
+    direction
+  };
+}
+
 
 function getSwingHighs(candles, left = 2, right = 2) {
   const swings = [];
 
-  for (let i = left; i < candles.length - right; i++) {
+  if (!candles || candles.length < left + right + 1) {
+    return swings;
+  }
+
+  for (
+    let i = left;
+    i < candles.length - right;
+    i++
+  ) {
     let isSwing = true;
 
-    for (let j = 1; j <= left; j++) {
-      if (candles[i].high <= candles[i - j].high) {
-        isSwing = false;
-        break;
-      }
-    }
+    for (
+      let j = i - left;
+      j <= i + right;
+      j++
+    ) {
+      if (j === i) continue;
 
-    if (!isSwing) continue;
-
-    for (let j = 1; j <= right; j++) {
-      if (candles[i].high <= candles[i + j].high) {
+      if (candles[j].high >= candles[i].high) {
         isSwing = false;
         break;
       }
@@ -285,9 +397,9 @@ function getSwingHighs(candles, left = 2, right = 2) {
 
     if (isSwing) {
       swings.push({
+        index: i,
         price: candles[i].high,
-        time: candles[i].time,
-        index: i
+        time: candles[i].time
       });
     }
   }
@@ -298,20 +410,25 @@ function getSwingHighs(candles, left = 2, right = 2) {
 function getSwingLows(candles, left = 2, right = 2) {
   const swings = [];
 
-  for (let i = left; i < candles.length - right; i++) {
+  if (!candles || candles.length < left + right + 1) {
+    return swings;
+  }
+
+  for (
+    let i = left;
+    i < candles.length - right;
+    i++
+  ) {
     let isSwing = true;
 
-    for (let j = 1; j <= left; j++) {
-      if (candles[i].low >= candles[i - j].low) {
-        isSwing = false;
-        break;
-      }
-    }
+    for (
+      let j = i - left;
+      j <= i + right;
+      j++
+    ) {
+      if (j === i) continue;
 
-    if (!isSwing) continue;
-
-    for (let j = 1; j <= right; j++) {
-      if (candles[i].low >= candles[i + j].low) {
+      if (candles[j].low <= candles[i].low) {
         isSwing = false;
         break;
       }
@@ -319,9 +436,9 @@ function getSwingLows(candles, left = 2, right = 2) {
 
     if (isSwing) {
       swings.push({
+        index: i,
         price: candles[i].low,
-        time: candles[i].time,
-        index: i
+        time: candles[i].time
       });
     }
   }
@@ -330,351 +447,502 @@ function getSwingLows(candles, left = 2, right = 2) {
 }
 
 function clusterLevels(levels, tolerance) {
-  if (!levels.length) return [];
+  if (!levels || !levels.length) {
+    return [];
+  }
 
-  const sorted = [...levels].sort((a, b) => a.price - b.price);
+  const sorted =
+    [...levels].sort(
+      (a, b) => a - b
+    );
+
   const clusters = [];
 
   for (const level of sorted) {
-    let cluster = clusters.find(
-      c => Math.abs(c.price - level.price) <= tolerance
-    );
+    const last =
+      clusters[clusters.length - 1];
 
-    if (!cluster) {
-      cluster = {
-        price: level.price,
-        touches: 0,
-        latestIndex: level.index
-      };
+    if (
+      !last ||
+      Math.abs(level - last.price) >
+      tolerance
+    ) {
+      clusters.push({
+        price: level,
+        count: 1
+      });
+    } else {
+      last.price =
+        (
+          last.price * last.count +
+          level
+        ) /
+        (last.count + 1);
 
-      clusters.push(cluster);
+      last.count++;
     }
-
-    cluster.touches++;
-
-    if (level.index > cluster.latestIndex) {
-      cluster.latestIndex = level.index;
-    }
-
-    cluster.price =
-      (cluster.price * (cluster.touches - 1) + level.price) /
-      cluster.touches;
   }
 
   return clusters;
 }
 
-function findSupportResistance(candles) {
-  const price = candles.at(-1).close;
-  const atr = calculateATR(candles) || (price * 0.005);
+function getStructure(candles) {
+  const highs =
+    getSwingHighs(candles);
 
-  const swingHighs = getSwingHighs(candles);
-  const swingLows = getSwingLows(candles);
+  const lows =
+    getSwingLows(candles);
 
-  const tolerance = atr * 0.35;
+  const recentHighs =
+    highs.slice(-4);
 
-  const supports = clusterLevels(
-    swingLows.filter(x => x.price < price),
-    tolerance
-  );
+  const recentLows =
+    lows.slice(-4);
 
-  const resistances = clusterLevels(
-    swingHighs.filter(x => x.price > price),
-    tolerance
-  );
+  let highStructure =
+    "UNCONFIRMED";
 
-  supports.sort((a, b) => {
-    const scoreA =
-      a.touches * 100 -
-      Math.abs(price - a.price) / atr;
+  let lowStructure =
+    "UNCONFIRMED";
 
-    const scoreB =
-      b.touches * 100 -
-      Math.abs(price - b.price) / atr;
+  if (recentHighs.length >= 2) {
+    const previous =
+      recentHighs[
+        recentHighs.length - 2
+      ].price;
 
-    return scoreB - scoreA;
-  });
+    const current =
+      recentHighs[
+        recentHighs.length - 1
+      ].price;
 
-  resistances.sort((a, b) => {
-    const scoreA =
-      a.touches * 100 -
-      Math.abs(price - a.price) / atr;
+    if (current > previous) {
+      highStructure = "HH";
+    } else if (current < previous) {
+      highStructure = "LH";
+    } else {
+      highStructure = "EQUAL";
+    }
+  }
 
-    const scoreB =
-      b.touches * 100 -
-      Math.abs(price - b.price) / atr;
+  if (recentLows.length >= 2) {
+    const previous =
+      recentLows[
+        recentLows.length - 2
+      ].price;
 
-    return scoreB - scoreA;
-  });
+    const current =
+      recentLows[
+        recentLows.length - 1
+      ].price;
 
-  const support = supports[0] || null;
-  const resistance = resistances[0] || null;
+    if (current > previous) {
+      lowStructure = "HL";
+    } else if (current < previous) {
+      lowStructure = "LL";
+    } else {
+      lowStructure = "EQUAL";
+    }
+  }
+
+  let direction = "NEUTRAL";
+
+  if (
+    highStructure === "HH" &&
+    lowStructure === "HL"
+  ) {
+    direction = "BULLISH";
+  }
+
+  if (
+    highStructure === "LH" &&
+    lowStructure === "LL"
+  ) {
+    direction = "BEARISH";
+  }
+
+  const price =
+    candles[candles.length - 1].close;
+
+  const latestHigh =
+    recentHighs.length
+      ? recentHighs[
+          recentHighs.length - 1
+        ].price
+      : null;
+
+  const latestLow =
+    recentLows.length
+      ? recentLows[
+          recentLows.length - 1
+        ].price
+      : null;
+
+  let bos = "NONE";
+
+  if (
+    latestHigh !== null &&
+    price > latestHigh
+  ) {
+    bos = "BULLISH BOS";
+  } else if (
+    latestLow !== null &&
+    price < latestLow
+  ) {
+    bos = "BEARISH BOS";
+  }
 
   return {
-    support,
-    resistance,
-    supportZone: support
-      ? {
-          low: support.price - atr * 0.15,
-          high: support.price + atr * 0.15
-        }
-      : null,
-    resistanceZone: resistance
-      ? {
-          low: resistance.price - atr * 0.15,
-          high: resistance.price + atr * 0.15
-        }
-      : null
+    direction,
+    highStructure,
+    lowStructure,
+    bos,
+    swingHigh: latestHigh,
+    swingLow: latestLow,
+    highs: recentHighs,
+    lows: recentLows
+  };
+}
+
+function detectDirectionalChange(candles) {
+  if (!candles || candles.length < 50) {
+    return "NONE";
+  }
+
+  const closes =
+    candles.map(
+      candle => candle.close
+    );
+
+  const ema20 =
+    ema(closes, 20);
+
+  const ema50 =
+    ema(closes, 50);
+
+  const structure =
+    getStructure(candles);
+
+  if (
+    ema20 === null ||
+    ema50 === null
+  ) {
+    return "NONE";
+  }
+
+  if (
+    ema20 > ema50 &&
+    structure.direction === "BULLISH"
+  ) {
+    return "BULLISH";
+  }
+
+  if (
+    ema20 < ema50 &&
+    structure.direction === "BEARISH"
+  ) {
+    return "BEARISH";
+  }
+
+  if (
+    ema20 > ema50 &&
+    structure.direction === "BEARISH"
+  ) {
+    return "DEVELOPING BULLISH";
+  }
+
+  if (
+    ema20 < ema50 &&
+    structure.direction === "BULLISH"
+  ) {
+    return "DEVELOPING BEARISH";
+  }
+
+  return "NONE";
+}
+
+
+function findSupportResistance(candles) {
+  if (!candles || candles.length < 20) {
+    return {
+      support: null,
+      resistance: null,
+      supports: [],
+      resistances: []
+    };
+  }
+
+  const price =
+    candles[candles.length - 1].close;
+
+  const atr =
+    calculateATR(candles, 14) ||
+    Math.abs(
+      candles[candles.length - 1].high -
+      candles[candles.length - 1].low
+    );
+
+  const tolerance =
+    Math.max(
+      atr * 0.35,
+      price * 0.0005
+    );
+
+  const highs =
+    getSwingHighs(candles)
+      .map(s => s.price)
+      .filter(level => level > price);
+
+  const lows =
+    getSwingLows(candles)
+      .map(s => s.price)
+      .filter(level => level < price);
+
+  const resistances =
+    clusterLevels(
+      highs,
+      tolerance
+    ).sort(
+      (a, b) => a.price - b.price
+    );
+
+  const supports =
+    clusterLevels(
+      lows,
+      tolerance
+    ).sort(
+      (a, b) => b.price - a.price
+    );
+
+  return {
+    support:
+      supports.length
+        ? supports[0].price
+        : null,
+
+    resistance:
+      resistances.length
+        ? resistances[0].price
+        : null,
+
+    supports,
+    resistances
   };
 }
 
 function calculateTrendSpeed(candles) {
-  if (candles.length < 30) {
+  if (!candles || candles.length < 30) {
     return {
       value: null,
-      normalized: null,
-      classification: "UNKNOWN"
+      direction: "N/A",
+      speed: "N/A",
+      acceleration: null
     };
   }
 
-  const closes = candles.map(c => c.close);
+  const closes =
+    candles.map(
+      candle => candle.close
+    );
 
-  const current = closes.at(-1);
-  const previous = closes.at(-11);
+  const current =
+    closes[closes.length - 1];
 
-  const change = current - previous;
+  const previous =
+    closes[closes.length - 6];
 
-  const percentChange =
+  const older =
+    closes[closes.length - 11];
+
+  const currentMove =
+    current - previous;
+
+  const previousMove =
+    previous - older;
+
+  const atr =
+    calculateATR(candles, 14) || 0;
+
+  const value =
     previous !== 0
-      ? (change / previous) * 100
+      ? ((current - previous) /
+          previous) * 100
       : 0;
 
-  const atr = calculateATR(candles) || Math.abs(change);
-
-  const normalized =
-    atr !== 0
-      ? change / atr
+  const acceleration =
+    atr > 0
+      ? (currentMove - previousMove) / atr
       : 0;
 
-  let classification = "SIDEWAYS";
+  let speed = "SLOW";
 
-  if (Math.abs(normalized) >= 3) {
-    classification = normalized > 0
-      ? "VERY FAST BULLISH"
-      : "VERY FAST BEARISH";
-  } else if (Math.abs(normalized) >= 1.5) {
-    classification = normalized > 0
-      ? "FAST BULLISH"
-      : "FAST BEARISH";
-  } else if (Math.abs(normalized) >= 0.5) {
-    classification = normalized > 0
-      ? "MODERATE BULLISH"
-      : "MODERATE BEARISH";
-  } else if (Math.abs(normalized) >= 0.15) {
-    classification = normalized > 0
-      ? "SLOW BULLISH"
-      : "SLOW BEARISH";
+  if (atr > 0) {
+    const normalized =
+      Math.abs(currentMove) / atr;
+
+    if (normalized >= 1.5) {
+      speed = "VERY FAST";
+    } else if (normalized >= 0.75) {
+      speed = "FAST";
+    } else if (normalized >= 0.3) {
+      speed = "MODERATE";
+    }
+  }
+
+  let direction = "NEUTRAL";
+
+  if (currentMove > 0) {
+    direction = "BULLISH";
+  } else if (currentMove < 0) {
+    direction = "BEARISH";
   }
 
   return {
-    value: change,
-    percentChange,
-    normalized,
-    classification
+    value,
+    direction,
+    speed,
+    acceleration
   };
 }
 
 function detectPullback(candles) {
-  if (candles.length < 60) {
+  if (!candles || candles.length < 50) {
     return {
-      status: "UNKNOWN",
-      direction: "NONE",
-      detail: "Not enough data"
-    };
-  }
-
-  const closes = candles.map(c => c.close);
-
-  const ema20 = ema(closes, 20);
-  const ema50 = ema(closes, 50);
-
-  const current = closes.at(-1);
-  const recent = closes.slice(-10);
-
-  const recentHigh = Math.max(...recent);
-  const recentLow = Math.min(...recent);
-
-  const atr = calculateATR(candles) || 0;
-
-  if (!ema20 || !ema50 || !atr) {
-    return {
-      status: "UNKNOWN",
-      direction: "NONE",
-      detail: "Insufficient indicator data"
-    };
-  }
-
-  const bullishTrend = ema20 > ema50;
-  const bearishTrend = ema20 < ema50;
-
-  const bullishPullback =
-    bullishTrend &&
-    current < ema20 &&
-    recentHigh - current >= atr * 0.5 &&
-    current > ema50;
-
-  const bearishPullback =
-    bearishTrend &&
-    current > ema20 &&
-    current - recentLow >= atr * 0.5 &&
-    current < ema50;
-
-  if (bullishPullback) {
-    return {
-      status: "ACTIVE",
-      direction: "BULLISH",
-      detail: "Bullish trend is pulling back"
-    };
-  }
-
-  if (bearishPullback) {
-    return {
-      status: "ACTIVE",
-      direction: "BEARISH",
-      detail: "Bearish trend is pulling back"
-    };
-  }
-
-  if (bullishTrend) {
-    return {
-      status: "NO CLEAR PULLBACK",
-      direction: "BULLISH",
-      detail: "Bullish trend"
-    };
-  }
-
-  if (bearishTrend) {
-    return {
-      status: "NO CLEAR PULLBACK",
-      direction: "BEARISH",
-      detail: "Bearish trend"
-    };
-  }
-
-  return {
-    status: "NO CLEAR PULLBACK",
-    direction: "NEUTRAL",
-    detail: "No clear trend"
-  };
-}
-
-function getStructure(candles) {
-  const highs = getSwingHighs(candles);
-  const lows = getSwingLows(candles);
-
-  if (highs.length < 2 || lows.length < 2) {
-    return {
+      status: "NO CLEAR TREND",
       direction: "NEUTRAL",
-      structure: "INSUFFICIENT DATA"
+      endedPrice: null
     };
   }
 
-  const h1 = highs.at(-2).price;
-  const h2 = highs.at(-1).price;
+  const closes =
+    candles.map(
+      candle => candle.close
+    );
 
-  const l1 = lows.at(-2).price;
-  const l2 = lows.at(-1).price;
+  const ema20 =
+    ema(closes, 20);
 
-  if (h2 > h1 && l2 > l1) {
+  const ema50 =
+    ema(closes, 50);
+
+  const price =
+    closes[closes.length - 1];
+
+  if (
+    ema20 === null ||
+    ema50 === null
+  ) {
     return {
-      direction: "BULLISH",
-      structure: "HH + HL"
+      status: "NO CLEAR TREND",
+      direction: "NEUTRAL",
+      endedPrice: null
     };
   }
 
-  if (h2 < h1 && l2 < l1) {
-    return {
-      direction: "BEARISH",
-      structure: "LH + LL"
-    };
+  let trend = "NEUTRAL";
+
+  if (ema20 > ema50) {
+    trend = "BULLISH";
+  } else if (ema20 < ema50) {
+    trend = "BEARISH";
   }
 
-  return {
-    direction: "NEUTRAL",
-    structure: "MIXED"
-  };
-}
+  const recent =
+    closes.slice(-8);
 
-function calculateRSI(candles, period = 14) {
-  if (candles.length <= period) return null;
+  if (trend === "BULLISH") {
+    const highest =
+      Math.max(...recent);
 
-  const closes = candles.map(c => c.close);
+    if (
+      price < highest &&
+      price >= ema50
+    ) {
+      return {
+        status: "ACTIVE",
+        direction: "BULLISH",
+        endedPrice: null
+      };
+    }
 
-  let gains = 0;
-  let losses = 0;
-
-  for (let i = 1; i <= period; i++) {
-    const change = closes[i] - closes[i - 1];
-
-    if (change > 0) {
-      gains += change;
-    } else {
-      losses += Math.abs(change);
+    if (
+      price > ema20 &&
+      recent[recent.length - 2] <= ema20
+    ) {
+      return {
+        status: "ENDED",
+        direction: "BULLISH",
+        endedPrice: price
+      };
     }
   }
 
-  let averageGain = gains / period;
-  let averageLoss = losses / period;
+  if (trend === "BEARISH") {
+    const lowest =
+      Math.min(...recent);
 
-  for (let i = period + 1; i < closes.length; i++) {
-    const change = closes[i] - closes[i - 1];
+    if (
+      price > lowest &&
+      price <= ema50
+    ) {
+      return {
+        status: "ACTIVE",
+        direction: "BEARISH",
+        endedPrice: null
+      };
+    }
 
-    const gain = Math.max(change, 0);
-    const loss = Math.max(-change, 0);
-
-    averageGain =
-      (averageGain * (period - 1) + gain) / period;
-
-    averageLoss =
-      (averageLoss * (period - 1) + loss) / period;
+    if (
+      price < ema20 &&
+      recent[recent.length - 2] >= ema20
+    ) {
+      return {
+        status: "ENDED",
+        direction: "BEARISH",
+        endedPrice: price
+      };
+    }
   }
 
-  if (averageLoss === 0) return 100;
-
-  const rs = averageGain / averageLoss;
-
-  return 100 - 100 / (1 + rs);
-}
-
-function calculateMACD(candles) {
-  const closes = candles.map(c => c.close);
-
-  if (closes.length < 35) return null;
-
-  const fast = ema(closes, 12);
-  const slow = ema(closes, 26);
-
-  if (fast == null || slow == null) return null;
-
-  return fast - slow;
+  return {
+    status: "IN TREND",
+    direction: trend,
+    endedPrice: null
+  };
 }
 
 function getPremiumDiscount(candles) {
-  const highs = getSwingHighs(candles);
-  const lows = getSwingLows(candles);
-
-  if (!highs.length || !lows.length) {
+  if (!candles || candles.length < 20) {
     return {
-      zone: "UNKNOWN",
+      zone: "N/A",
+      high: null,
+      low: null,
       equilibrium: null
     };
   }
 
-  const high = highs.at(-1).price;
-  const low = lows.at(-1).price;
+  const recent =
+    candles.slice(-50);
 
-  const equilibrium = (high + low) / 2;
-  const price = candles.at(-1).close;
+  const high =
+    Math.max(
+      ...recent.map(
+        candle => candle.high
+      )
+    );
+
+  const low =
+    Math.min(
+      ...recent.map(
+        candle => candle.low
+      )
+    );
+
+  const equilibrium =
+    (high + low) / 2;
+
+  const price =
+    candles[candles.length - 1].close;
 
   let zone = "EQUILIBRIUM";
 
@@ -693,103 +961,211 @@ function getPremiumDiscount(candles) {
 }
 
 
-function sma(values, period) {
-  if (!values || values.length < period) {
-    return null;
+function detectFVG(candles) {
+  if (!candles || candles.length < 3) {
+    return {
+      bullish: null,
+      bearish: null
+    };
   }
 
-  const slice = values.slice(-period);
+  const bullish = [];
+  const bearish = [];
 
-  return slice.reduce((sum, value) => sum + value, 0) / period;
+  for (let i = 2; i < candles.length; i++) {
+    const first = candles[i - 2];
+    const third = candles[i];
+
+    if (third.low > first.high) {
+      bullish.push({
+        low: first.high,
+        high: third.low,
+        index: i
+      });
+    }
+
+    if (third.high < first.low) {
+      bearish.push({
+        low: third.high,
+        high: first.low,
+        index: i
+      });
+    }
+  }
+
+  return {
+    bullish:
+      bullish.length
+        ? bullish[bullish.length - 1]
+        : null,
+
+    bearish:
+      bearish.length
+        ? bearish[bearish.length - 1]
+        : null
+  };
 }
 
-function ema(values, period) {
-  if (!values || values.length < period) {
+function detectOrderBlock(candles) {
+  if (!candles || candles.length < 20) {
     return null;
   }
 
-  const multiplier = 2 / (period + 1);
+  const atr =
+    calculateATR(candles, 14);
 
-  let result =
-    values
-      .slice(0, period)
-      .reduce((sum, value) => sum + value, 0) / period;
-
-  for (let i = period; i < values.length; i++) {
-    result =
-      (values[i] - result) * multiplier + result;
+  if (!atr || atr <= 0) {
+    return null;
   }
 
-  return result;
+  for (
+    let i = candles.length - 2;
+    i >= 2;
+    i--
+  ) {
+    const candle =
+      candles[i];
+
+    const next =
+      candles[i + 1];
+
+    const nextBody =
+      Math.abs(
+        next.close - next.open
+      );
+
+    if (nextBody < atr * 1.2) {
+      continue;
+    }
+
+    if (
+      next.close > next.open &&
+      candle.close < candle.open
+    ) {
+      return {
+        type: "BULLISH",
+        low: candle.low,
+        high: candle.high,
+        index: i
+      };
+    }
+
+    if (
+      next.close < next.open &&
+      candle.close > candle.open
+    ) {
+      return {
+        type: "BEARISH",
+        low: candle.low,
+        high: candle.high,
+        index: i
+      };
+    }
+  }
+
+  return null;
 }
 
-function calculateATR(candles, period = 14) {
-  if (!candles || candles.length < period + 1) {
-    return null;
+function calculateVolume(candles) {
+  if (!candles || candles.length < 20) {
+    return {
+      current: null,
+      average: null,
+      ratio: null,
+      direction: "N/A"
+    };
   }
 
-  const trueRanges = [];
-
-  for (let i = 1; i < candles.length; i++) {
-    const current = candles[i];
-    const previous = candles[i - 1];
-
-    const tr = Math.max(
-      current.high - current.low,
-      Math.abs(current.high - previous.close),
-      Math.abs(current.low - previous.close)
+  const volumes =
+    candles.map(
+      candle =>
+        Number(candle.volume || 0)
     );
 
-    trueRanges.push(tr);
+  const current =
+    volumes[volumes.length - 1];
+
+  const previous =
+    volumes.slice(-21, -1);
+
+  const averageVolume =
+    average(previous);
+
+  if (
+    averageVolume === null ||
+    averageVolume <= 0
+  ) {
+    return {
+      current,
+      average: averageVolume,
+      ratio: null,
+      direction: "N/A"
+    };
   }
 
-  return sma(trueRanges, period);
-}
+  const ratio =
+    current / averageVolume;
 
-function calculateAO(candles) {
-  if (!candles || candles.length < 34) {
-    return null;
+  let direction = "NORMAL";
+
+  if (ratio >= 1.2) {
+    direction = "HIGH";
+  } else if (ratio <= 0.8) {
+    direction = "LOW";
   }
 
-  const medianPrices = candles.map(
-    candle => (candle.high + candle.low) / 2
-  );
-
-  const fast = sma(medianPrices, 5);
-  const slow = sma(medianPrices, 34);
-
-  if (fast === null || slow === null) {
-    return null;
-  }
-
-  return fast - slow;
+  return {
+    current,
+    average: averageVolume,
+    ratio,
+    direction
+  };
 }
 
 function basicAnalysis(candles) {
-  if (!candles || candles.length === 0) {
-    throw new Error("Not enough price data");
+  if (!candles || candles.length < 20) {
+    throw new Error(
+      "Not enough price data"
+    );
   }
 
-  const closes = candles.map(candle => candle.close);
-  const price = closes[closes.length - 1];
+  const closes =
+    candles.map(
+      candle => candle.close
+    );
 
-  const ema20 = ema(closes, 20);
-  const ema50 = ema(closes, 50);
-  const ema200 = ema(closes, 200);
+  const price =
+    closes[closes.length - 1];
 
-  const atr = calculateATR(candles, 14);
-  const ao = calculateAO(candles);
+  const ema20 =
+    ema(closes, 20);
+
+  const ema50 =
+    ema(closes, 50);
+
+  const ema200 =
+    ema(closes, 200);
+
+  const atr =
+    calculateATR(candles, 14);
+
+  const ao =
+    calculateAO(candles);
 
   let direction = "NEUTRAL";
-  let strength = "WEAK";
 
-  if (ema20 !== null && ema50 !== null) {
+  if (
+    ema20 !== null &&
+    ema50 !== null
+  ) {
     if (ema20 > ema50) {
       direction = "BULLISH";
     } else if (ema20 < ema50) {
       direction = "BEARISH";
     }
   }
+
+  let strength = "WEAK";
 
   if (
     ema20 !== null &&
@@ -798,14 +1174,14 @@ function basicAnalysis(candles) {
     atr > 0
   ) {
     const separation =
-      Math.abs(ema20 - ema50) / atr;
+      Math.abs(
+        ema20 - ema50
+      ) / atr;
 
-    if (separation >= 1.0) {
+    if (separation >= 1) {
       strength = "STRONG";
     } else if (separation >= 0.4) {
       strength = "MODERATE";
-    } else {
-      strength = "WEAK";
     }
   }
 
@@ -822,460 +1198,1268 @@ function basicAnalysis(candles) {
   };
 }
 
-function fullAnalysis(candles) {
-  const basic = basicAnalysis(candles);
-  const levels = findSupportResistance(candles);
-  const speed = calculateTrendSpeed(candles);
-  const pullback = detectPullback(candles);
-  const structure = getStructure(candles);
-  const rsi = calculateRSI(candles);
-  const macd = calculateMACD(candles);
-  const pd = getPremiumDiscount(candles);
+async function fullAnalysis(
+  symbol,
+  timeframe,
+  env
+) {
+  const tf =
+    normalizeTimeframe(
+      timeframe
+    );
+
+  const candles =
+    await getMarketData(
+      symbol,
+      tf,
+      env
+    );
+
+  if (
+    !candles ||
+    candles.length < 50
+  ) {
+    throw new Error(
+      "Not enough market data for analysis"
+    );
+  }
+
+  const basic =
+    basicAnalysis(candles);
+
+  const levels =
+    findSupportResistance(
+      candles
+    );
+
+  const speed =
+    calculateTrendSpeed(
+      candles
+    );
+
+  const pullback =
+    detectPullback(
+      candles
+    );
+
+  const structure =
+    getStructure(
+      candles
+    );
+
+  const directionalChange =
+    detectDirectionalChange(
+      candles
+    );
+
+  const rsi =
+    calculateRSI(
+      candles
+    );
+
+  const macd =
+    calculateMACD(
+      candles
+    );
+
+  const premiumDiscount =
+    getPremiumDiscount(
+      candles
+    );
+
+  const fvg =
+    detectFVG(
+      candles
+    );
+
+  const orderBlock =
+    detectOrderBlock(
+      candles
+    );
+
+  const volume =
+    calculateVolume(
+      candles
+    );
 
   return {
-    ...basic,
+    symbol:
+      normalizeSymbol(symbol),
+
+    timeframe: tf,
+
+    price:
+      candles[candles.length - 1]
+        .close,
+
+    candles: candles.length,
+
+    basic,
     ...levels,
     speed,
     pullback,
     structure,
+    directionalChange,
     rsi,
     macd,
-    premiumDiscount: pd
+    premiumDiscount,
+    fvg,
+    orderBlock,
+    volume
   };
 }
 
-function formatZone(zone) {
-  if (!zone) return "N/A";
+function removeIncompleteCandle(candles, timeframe) {
+  if (!candles || candles.length < 2) {
+    return candles;
+  }
 
-  return `${formatNumber(zone.low)} - ${formatNumber(zone.high)}`;
+  const setting =
+    TIMEFRAMES[timeframe];
+
+  if (!setting) {
+    return candles;
+  }
+
+  const intervalMs =
+    setting.minutes *
+    60 *
+    1000;
+
+  const last =
+    candles[candles.length - 1];
+
+  if (
+    last &&
+    Date.now() - last.time <
+    intervalMs
+  ) {
+    return candles.slice(0, -1);
+  }
+
+  return candles;
 }
 
-function analysisReport(symbol, timeframe, a) {
-  return [
-    "TRADING ANALYSIS",
-    "==============================",
-    `ASSET       : ${symbol.toUpperCase()}`,
-    `TIMEFRAME   : ${timeframe}`,
-    "",
-    `PRICE       : ${formatNumber(a.price)}`,
-    `DIRECTION   : ${a.direction}`,
-    `STRENGTH    : ${a.strength}`,
-    `STRUCTURE   : ${a.structure.structure}`,
-    "",
-    "KEY LEVELS",
-    "------------------------------",
-    `SUPPORT     : ${a.support ? formatNumber(a.support.price) : "N/A"}`,
-    `SUPPORT ZONE: ${formatZone(a.supportZone)}`,
-    `RESISTANCE  : ${a.resistance ? formatNumber(a.resistance.price) : "N/A"}`,
-    `RESIST ZONE : ${formatZone(a.resistanceZone)}`,
-    "",
-    "MOMENTUM",
-    "------------------------------",
-    `TREND SPEED : ${a.speed.classification}`,
-    `RSI         : ${formatNumber(a.rsi)}`,
-    `MACD        : ${formatNumber(a.macd)}`,
-    `AO          : ${formatNumber(a.ao)}`,
-    "",
-    "PULLBACK",
-    "------------------------------",
-    `STATUS      : ${a.pullback.status}`,
-    `DIRECTION   : ${a.pullback.direction}`,
-    `DETAIL      : ${a.pullback.detail}`,
-    "",
-    "SMC CONTEXT",
-    "------------------------------",
-    `ZONE        : ${a.premiumDiscount.zone}`,
-    `EQUILIBRIUM : ${formatNumber(a.premiumDiscount.equilibrium)}`,
-    "",
-    "ATR",
-    "------------------------------",
-    `ATR(14)      : ${formatNumber(a.atr)}`
-  ].join("\n");
-}
+async function getMarketData(
+  symbol,
+  timeframe,
+  env
+) {
+  if (
+    !env ||
+    !env.TWELVE_DATA_API_KEY
+  ) {
+    throw new Error(
+      "TWELVE_DATA_API_KEY is not configured"
+    );
+  }
 
-function parseTradingRequest(text) {
-  const input = text
-    .trim()
-    .toUpperCase()
-    .replace(/\s+/g, " ");
+  const tf =
+    normalizeTimeframe(
+      timeframe
+    );
 
-  const timeframeMatch = input.match(
-    /\b(5M|15M|1H|2H|4H|1D|1W)\b/
+  const setting =
+    TIMEFRAMES[tf];
+
+  const requestSymbol =
+    normalizeSymbol(
+      symbol
+    );
+
+  const url =
+    new URL(TWELVE_DATA);
+
+  url.searchParams.set(
+    "symbol",
+    requestSymbol
   );
 
-  const timeframe = timeframeMatch
-    ? timeframeMatch[1]
-    : "1H";
+  url.searchParams.set(
+    "interval",
+    setting.interval
+  );
 
-  const withoutTf = input
-    .replace(timeframe, "")
-    .trim();
+  url.searchParams.set(
+    "outputsize",
+    "500"
+  );
 
-  const symbols = [
-    "EURUSD",
-    "GBPUSD",
-    "USDJPY",
-    "USDCHF",
-    "USDCAD",
-    "AUDUSD",
-    "NZDUSD",
-    "EURGBP",
-    "EURJPY",
-    "EURCHF",
-    "EURAUD",
-    "EURCAD",
-    "GBPJPY",
-    "GBPAUD",
-    "GBPCAD",
-    "AUDJPY",
-    "AUDCAD",
-    "AUDNZD",
-    "CADJPY",
-    "CHFJPY",
-    "NZDJPY",
-    "BTCUSD",
-    "ETHUSD",
-    "SOLUSD",
-    "XRPUSD",
-    "BTC",
-    "ETH",
-    "SOL",
-    "XRP",
-    "AAPL",
-    "TSLA",
-    "MSFT",
-    "NVDA",
-    "AMZN",
-    "META",
-    "GOOGL",
-    "SPY",
-    "QQQ",
-    "NQ=F",
-    "YM=F",
-    "^DJI"
-  ];
+  url.searchParams.set(
+    "timezone",
+    "UTC"
+  );
 
-  let symbol = null;
+  const response =
+    await fetch(
+      url.toString(),
+      {
+        headers: {
+          "Authorization":
+            "apikey " +
+            env.TWELVE_DATA_API_KEY
+        }
+      }
+    );
 
-  for (const candidate of symbols) {
-    if (
-      new RegExp(`\\b${candidate.replace(/[=^]/g, "\\$&")}\\b`)
-        .test(input)
+  if (!response.ok) {
+    throw new Error(
+      `Twelve Data error: ${response.status}`
+    );
+  }
+
+  const data =
+    await response.json();
+
+  if (
+    data.status === "error" ||
+    !data.values
+  ) {
+    throw new Error(
+      data.message ||
+      "No market data returned"
+    );
+  }
+
+  let candles =
+    data.values
+      .reverse()
+      .map(row => ({
+        time:
+          new Date(
+            row.datetime.replace(
+              " ",
+              "T"
+            ) + "Z"
+          ).getTime(),
+
+        open:
+          Number(row.open),
+
+        high:
+          Number(row.high),
+
+        low:
+          Number(row.low),
+
+        close:
+          Number(row.close),
+
+        volume:
+          Number(row.volume || 0)
+      }))
+      .filter(candle =>
+        Number.isFinite(
+          candle.open
+        ) &&
+        Number.isFinite(
+          candle.high
+        ) &&
+        Number.isFinite(
+          candle.low
+        ) &&
+        Number.isFinite(
+          candle.close
+        )
+      );
+
+  if (
+    tf === "2H" ||
+    tf === "4H"
+  ) {
+    const hours =
+      tf === "2H"
+        ? 2
+        : 4;
+
+    const intervalMs =
+      hours *
+      60 *
+      60 *
+      1000;
+
+    const grouped = [];
+
+    for (
+      const candle of candles
     ) {
-      symbol = candidate;
-      break;
-    }
-  }
+      const bucket =
+        Math.floor(
+          candle.time /
+          intervalMs
+        ) * intervalMs;
 
-  if (!symbol) {
-    const forexMatch = input.match(/\b[A-Z]{6}\b/);
+      let last =
+        grouped[
+          grouped.length - 1
+        ];
 
-    if (forexMatch) {
-      symbol = forexMatch[0];
-    }
-  }
+      if (
+        !last ||
+        last.time !== bucket
+      ) {
+        grouped.push({
+          time: bucket,
+          open:
+            candle.open,
+          high:
+            candle.high,
+          low:
+            candle.low,
+          close:
+            candle.close,
+          volume:
+            candle.volume
+        });
+      } else {
+        last.high =
+          Math.max(
+            last.high,
+            candle.high
+          );
 
-  if (!symbol) {
-    const tickerMatch = input.match(/\b[A-Z]{1,5}\b/);
+        last.low =
+          Math.min(
+            last.low,
+            candle.low
+          );
 
-    if (tickerMatch) {
-      const ignored = [
-        "WHAT",
-        "IS",
-        "THE",
-        "FOR",
-        "ON",
-        "AT",
-        "OF",
-        "AND",
-        "MAIN",
-        "MY",
-        "ME",
-        "GIVE",
-        "SHOW"
-      ];
+        last.close =
+          candle.close;
 
-      if (!ignored.includes(tickerMatch[0])) {
-        symbol = tickerMatch[0];
+        last.volume +=
+          candle.volume;
       }
     }
+
+    candles = grouped;
   }
 
-  let intent = "ANALYZE";
+  return removeIncompleteCandle(
+    candles,
+    tf
+  );
+}
 
-  if (/\bSUPPORT\b/.test(input)) {
-    intent = "SUPPORT";
+
+function formatDirection(direction) {
+  if (!direction) return "N/A";
+
+  return String(direction)
+    .replace(/_/g, " ")
+    .toUpperCase();
+}
+
+function formatPercent(value) {
+  if (
+    value === null ||
+    value === undefined ||
+    !Number.isFinite(Number(value))
+  ) {
+    return "N/A";
   }
 
-  if (/\bRESISTANCE\b|\bRESIST\b/.test(input)) {
-    intent = "RESISTANCE";
+  return `${Number(value).toFixed(2)}%`;
+}
+
+function formatDistance(price, level) {
+  if (
+    !Number.isFinite(Number(price)) ||
+    !Number.isFinite(Number(level))
+  ) {
+    return "N/A";
+  }
+
+  const distance =
+    Math.abs(
+      Number(price) -
+      Number(level)
+    );
+
+  const percent =
+    (distance / Number(price)) *
+    100;
+
+  return `${formatNumber(distance)} (${formatPercent(percent)})`;
+}
+
+function formatAnalysis(analysis) {
+  if (!analysis) {
+    return "No analysis available.";
+  }
+
+  const lines = [];
+
+  lines.push(
+    `📊 ${displaySymbol(analysis.symbol)}`
+  );
+
+  lines.push(
+    `⏱️ Timeframe: ${analysis.timeframe}`
+  );
+
+  lines.push(
+    `💰 Price: ${formatNumber(analysis.price)}`
+  );
+
+  lines.push("");
+
+  lines.push("📈 TREND");
+
+  lines.push(
+    `Direction: ${formatDirection(analysis.basic?.direction)}`
+  );
+
+  lines.push(
+    `Strength: ${formatPercent(analysis.basic?.strength)}`
+  );
+
+  lines.push(
+    `Speed: ${formatDirection(analysis.speed?.status)}`
+  );
+
+  lines.push(
+    `Acceleration: ${formatPercent(analysis.speed?.acceleration)}`
+  );
+
+  lines.push("");
+
+  lines.push("🏗️ MARKET STRUCTURE");
+
+  lines.push(
+    `Structure: ${formatDirection(analysis.structure?.direction)}`
+  );
+
+  lines.push(
+    `BOS: ${formatDirection(analysis.structure?.bos)}`
+  );
+
+  lines.push(
+    `Directional Change: ${formatDirection(analysis.directionalChange)}`
+  );
+
+  lines.push("");
+
+  lines.push("🎯 SUPPORT / RESISTANCE");
+
+  lines.push(
+    `Support: ${formatNumber(analysis.supportResistance?.support)}`
+  );
+
+  lines.push(
+    `Resistance: ${formatNumber(analysis.supportResistance?.resistance)}`
+  );
+
+  lines.push("");
+
+  lines.push("↩️ PULLBACK");
+
+  lines.push(
+    `Status: ${formatDirection(analysis.pullback?.status)}`
+  );
+
+  lines.push(
+    `Direction: ${formatDirection(analysis.pullback?.direction)}`
+  );
+
+  if (
+    analysis.pullback?.price !== null &&
+    analysis.pullback?.price !== undefined
+  ) {
+    lines.push(
+      `Reference: ${formatNumber(analysis.pullback.price)}`
+    );
+  }
+
+  lines.push("");
+
+  lines.push("🧠 INDICATORS");
+
+  lines.push(
+    `RSI: ${formatNumber(analysis.rsi)}`
+  );
+
+  lines.push(
+    `AO: ${formatNumber(analysis.basic?.ao)}`
+  );
+
+  lines.push(
+    `MACD: ${formatDirection(analysis.macd?.direction)}`
+  );
+
+  lines.push(
+    `ATR: ${formatNumber(analysis.basic?.atr)}`
+  );
+
+  lines.push("");
+
+  lines.push("💧 SMC / ICT");
+
+  lines.push(
+    `FVG: ${formatDirection(analysis.fvg?.direction)}`
+  );
+
+  lines.push(
+    `Order Block: ${formatDirection(analysis.orderBlock?.direction)}`
+  );
+
+  lines.push(
+    `Market Zone: ${formatDirection(analysis.premiumDiscount?.zone)}`
+  );
+
+  lines.push("");
+
+  lines.push("📌 ANALYSIS");
+
+  lines.push(
+    `EMA20: ${formatNumber(analysis.basic?.ema20)}`
+  );
+
+  lines.push(
+    `EMA50: ${formatNumber(analysis.basic?.ema50)}`
+  );
+
+  lines.push(
+    `EMA200: ${formatNumber(analysis.basic?.ema200)}`
+  );
+
+  return lines.join("\n");
+}
+
+
+function extractSymbol(text) {
+  const upper = String(text || "").toUpperCase();
+
+  const knownSymbols = [
+    ...Object.keys(FOREX_PAIRS),
+    ...Object.keys(CRYPTO)
+  ];
+
+  for (const symbol of knownSymbols) {
+    if (
+      new RegExp(
+        `\\b${symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`
+      ).test(upper)
+    ) {
+      return symbol;
+    }
+  }
+
+  const slashMatch =
+    upper.match(
+      /\b[A-Z]{3}\/[A-Z]{3}\b/
+    );
+
+  if (slashMatch) {
+    return slashMatch[0];
+  }
+
+  const sixLetterMatch =
+    upper.match(
+      /\b[A-Z]{6}\b/
+    );
+
+  if (sixLetterMatch) {
+    return sixLetterMatch[0];
+  }
+
+  return null;
+}
+
+function extractTimeframe(text) {
+  const upper = String(text || "")
+    .toUpperCase()
+    .replace(/\s+/g, "");
+
+  const patterns = [
+    /4H/,
+    /2H/,
+    /1H/,
+    /15M/,
+    /5M/,
+    /1D/,
+    /1W/,
+    /DAILY/,
+    /WEEKLY/
+  ];
+
+  for (const pattern of patterns) {
+    const match = upper.match(pattern);
+
+    if (match) {
+      return normalizeTimeframe(
+        match[0]
+      );
+    }
+  }
+
+  return "1H";
+}
+
+function detectRequestType(text) {
+  const value =
+    String(text || "")
+      .toLowerCase()
+      .trim();
+
+  if (
+    /\bsupport\b/.test(value)
+  ) {
+    return "support";
   }
 
   if (
-    /\bTREND SPEED\b/.test(input) ||
-    /\bSPEED\b/.test(input)
+    /\bresistance\b/.test(value)
   ) {
-    intent = "TREND_SPEED";
-  }
-
-  if (/\bPULLBACK\b/.test(input)) {
-    intent = "PULLBACK";
-  }
-
-  if (/\bRSI\b/.test(input)) {
-    intent = "RSI";
-  }
-
-  if (/\bMACD\b/.test(input)) {
-    intent = "MACD";
-  }
-
-  if (/\bAO\b|\bAWESOME OSCILLATOR\b/.test(input)) {
-    intent = "AO";
+    return "resistance";
   }
 
   if (
-    /\bPREMIUM\b/.test(input) ||
-    /\bDISCOUNT\b/.test(input)
+    /\btrend\s*speed\b/.test(value) ||
+    /\bspeed\b/.test(value)
   ) {
-    intent = "PREMIUM_DISCOUNT";
+    return "speed";
   }
 
   if (
-    /\bSTRUCTURE\b/.test(input) ||
-    /\bMARKET STRUCTURE\b/.test(input)
+    /\bpullback\b/.test(value)
   ) {
-    intent = "STRUCTURE";
+    return "pullback";
   }
 
   if (
-    /\bTREND\b/.test(input) ||
-    /\bDIRECTION\b/.test(input)
+    /\brsi\b/.test(value)
   ) {
-    intent = "TREND";
+    return "rsi";
   }
 
   if (
-    /\bANALYZE\b/.test(input) ||
-    /\bANALYSIS\b/.test(input) ||
-    /\bANALYSE\b/.test(input)
+    /\bmacd\b/.test(value)
   ) {
-    intent = "ANALYZE";
+    return "macd";
+  }
+
+  if (
+    /\bao\b/.test(value) ||
+    /\bawesome oscillator\b/.test(value)
+  ) {
+    return "ao";
+  }
+
+  if (
+    /\batr\b/.test(value) ||
+    /\bvolatility\b/.test(value)
+  ) {
+    return "atr";
+  }
+
+  if (
+    /\bstructure\b/.test(value) ||
+    /\bmarket structure\b/.test(value)
+  ) {
+    return "structure";
+  }
+
+  if (
+    /\bchoch\b/.test(value) ||
+    /\bmss\b/.test(value) ||
+    /\bdirectional change\b/.test(value)
+  ) {
+    return "directional_change";
+  }
+
+  if (
+    /\bfvg\b/.test(value) ||
+    /\bfair value gap\b/.test(value)
+  ) {
+    return "fvg";
+  }
+
+  if (
+    /\border block\b/.test(value) ||
+    /\bob\b/.test(value)
+  ) {
+    return "order_block";
+  }
+
+  if (
+    /\bpremium\b/.test(value) ||
+    /\bdiscount\b/.test(value)
+  ) {
+    return "premium_discount";
+  }
+
+  if (
+    /\bema\b/.test(value) ||
+    /\bmoving average\b/.test(value)
+  ) {
+    return "ema";
+  }
+
+  if (
+    /\bvolume\b/.test(value)
+  ) {
+    return "volume";
+  }
+
+  if (
+    /\bsignal\b/.test(value) ||
+    /\bsetup\b/.test(value) ||
+    /\banaly[sz]e\b/.test(value) ||
+    /\banalysis\b/.test(value) ||
+    /\btrend\b/.test(value)
+  ) {
+    return "analysis";
+  }
+
+  return "analysis";
+}
+
+async function answerTradingRequest(
+  text,
+  env
+) {
+  const symbol =
+    extractSymbol(text);
+
+  if (!symbol) {
+    return (
+      "Please include a trading symbol.\n\n" +
+      "Examples:\n" +
+      "• Support EURUSD 1H\n" +
+      "• Trend speed GBPUSD 1H\n" +
+      "• Pullback EURCAD 2H\n" +
+      "• Analyze EURUSD"
+    );
+  }
+
+  const timeframe =
+    extractTimeframe(text);
+
+  const requestType =
+    detectRequestType(text);
+
+  const analysis =
+    await fullAnalysis(
+      symbol,
+      timeframe,
+      env
+    );
+
+  analysis.symbol =
+    normalizeSymbol(symbol);
+
+  analysis.timeframe =
+    timeframe;
+
+  if (requestType === "support") {
+    return [
+      `📍 ${displaySymbol(analysis.symbol)} SUPPORT`,
+      `⏱️ ${timeframe}`,
+      "",
+      `Main Support: ${formatNumber(analysis.supportResistance?.support)}`,
+      `Current Price: ${formatNumber(analysis.price)}`,
+      `Distance: ${formatDistance(
+        analysis.price,
+        analysis.supportResistance?.support
+      )}`,
+      "",
+      `Structure: ${formatDirection(analysis.structure?.direction)}`,
+      `Trend: ${formatDirection(analysis.basic?.direction)}`,
+      `Pullback: ${formatDirection(analysis.pullback?.status)}`
+    ].join("\n");
+  }
+
+  if (requestType === "resistance") {
+    return [
+      `📍 ${displaySymbol(analysis.symbol)} RESISTANCE`,
+      `⏱️ ${timeframe}`,
+      "",
+      `Main Resistance: ${formatNumber(analysis.supportResistance?.resistance)}`,
+      `Current Price: ${formatNumber(analysis.price)}`,
+      `Distance: ${formatDistance(
+        analysis.price,
+        analysis.supportResistance?.resistance
+      )}`,
+      "",
+      `Structure: ${formatDirection(analysis.structure?.direction)}`,
+      `Trend: ${formatDirection(analysis.basic?.direction)}`
+    ].join("\n");
+  }
+
+  if (requestType === "speed") {
+    return [
+      `⚡ ${displaySymbol(analysis.symbol)} TREND SPEED`,
+      `⏱️ ${timeframe}`,
+      "",
+      `Direction: ${formatDirection(analysis.basic?.direction)}`,
+      `Speed: ${formatDirection(analysis.speed?.status)}`,
+      `Speed Value: ${formatPercent(analysis.speed?.value)}`,
+      `Acceleration: ${formatPercent(analysis.speed?.acceleration)}`,
+      "",
+      `Momentum: ${formatDirection(analysis.macd?.direction)}`
+    ].join("\n");
+  }
+
+  if (requestType === "pullback") {
+    return [
+      `↩️ ${displaySymbol(analysis.symbol)} PULLBACK`,
+      `⏱️ ${timeframe}`,
+      "",
+      `Status: ${formatDirection(analysis.pullback?.status)}`,
+      `Direction: ${formatDirection(analysis.pullback?.direction)}`,
+      `Price: ${formatNumber(analysis.price)}`,
+      "",
+      `Trend: ${formatDirection(analysis.basic?.direction)}`,
+      `Structure: ${formatDirection(analysis.structure?.direction)}`
+    ].join("\n");
+  }
+
+  if (requestType === "rsi") {
+    return [
+      `📊 ${displaySymbol(analysis.symbol)} RSI`,
+      `⏱️ ${timeframe}`,
+      "",
+      `RSI: ${formatNumber(analysis.rsi)}`,
+      `Trend: ${formatDirection(analysis.basic?.direction)}`
+    ].join("\n");
+  }
+
+  if (requestType === "macd") {
+    return [
+      `📊 ${displaySymbol(analysis.symbol)} MACD`,
+      `⏱️ ${timeframe}`,
+      "",
+      `MACD: ${formatNumber(analysis.macd?.macd)}`,
+      `Signal: ${formatNumber(analysis.macd?.signal)}`,
+      `Histogram: ${formatNumber(analysis.macd?.histogram)}`,
+      `Direction: ${formatDirection(analysis.macd?.direction)}`
+    ].join("\n");
+  }
+
+  if (requestType === "ao") {
+    return [
+      `📊 ${displaySymbol(analysis.symbol)} AO`,
+      `⏱️ ${timeframe}`,
+      "",
+      `Awesome Oscillator: ${formatNumber(analysis.basic?.ao)}`,
+      `Trend: ${formatDirection(analysis.basic?.direction)}`
+    ].join("\n");
+  }
+
+  if (requestType === "atr") {
+    return [
+      `📊 ${displaySymbol(analysis.symbol)} ATR`,
+      `⏱️ ${timeframe}`,
+      "",
+      `ATR: ${formatNumber(analysis.basic?.atr)}`,
+      `Price: ${formatNumber(analysis.price)}`,
+      `Volatility: ${formatDirection(analysis.speed?.status)}`
+    ].join("\n");
+  }
+
+  if (requestType === "structure") {
+    return [
+      `🏗️ ${displaySymbol(analysis.symbol)} MARKET STRUCTURE`,
+      `⏱️ ${timeframe}`,
+      "",
+      `Structure: ${formatDirection(analysis.structure?.direction)}`,
+      `BOS: ${formatDirection(analysis.structure?.bos)}`,
+      `Higher High: ${analysis.structure?.higherHigh ? "YES" : "NO"}`,
+      `Higher Low: ${analysis.structure?.higherLow ? "YES" : "NO"}`,
+      `Lower High: ${analysis.structure?.lowerHigh ? "YES" : "NO"}`,
+      `Lower Low: ${analysis.structure?.lowerLow ? "YES" : "NO"}`
+    ].join("\n");
+  }
+
+  if (
+    requestType ===
+    "directional_change"
+  ) {
+    return [
+      `🔄 ${displaySymbol(analysis.symbol)} DIRECTIONAL CHANGE`,
+      `⏱️ ${timeframe}`,
+      "",
+      `Change: ${formatDirection(analysis.directionalChange)}`,
+      `Structure: ${formatDirection(analysis.structure?.direction)}`,
+      `Trend: ${formatDirection(analysis.basic?.direction)}`
+    ].join("\n");
+  }
+
+  if (requestType === "fvg") {
+    return [
+      `🧠 ${displaySymbol(analysis.symbol)} FVG`,
+      `⏱️ ${timeframe}`,
+      "",
+      `Direction: ${formatDirection(analysis.fvg?.direction)}`,
+      `Zone: ${formatNumber(analysis.fvg?.low)} - ${formatNumber(analysis.fvg?.high)}`
+    ].join("\n");
+  }
+
+  if (requestType === "order_block") {
+    return [
+      `🧠 ${displaySymbol(analysis.symbol)} ORDER BLOCK`,
+      `⏱️ ${timeframe}`,
+      "",
+      `Direction: ${formatDirection(analysis.orderBlock?.direction)}`,
+      `Zone: ${formatNumber(analysis.orderBlock?.low)} - ${formatNumber(analysis.orderBlock?.high)}`
+    ].join("\n");
+  }
+
+  if (
+    requestType ===
+    "premium_discount"
+  ) {
+    return [
+      `⚖️ ${displaySymbol(analysis.symbol)} PREMIUM / DISCOUNT`,
+      `⏱️ ${timeframe}`,
+      "",
+      `Zone: ${formatDirection(analysis.premiumDiscount?.zone)}`,
+      `Equilibrium: ${formatNumber(analysis.premiumDiscount?.equilibrium)}`,
+      `Range Low: ${formatNumber(analysis.premiumDiscount?.low)}`,
+      `Range High: ${formatNumber(analysis.premiumDiscount?.high)}`
+    ].join("\n");
+  }
+
+  if (requestType === "ema") {
+    return [
+      `📈 ${displaySymbol(analysis.symbol)} EMA`,
+      `⏱️ ${timeframe}`,
+      "",
+      `EMA20: ${formatNumber(analysis.basic?.ema20)}`,
+      `EMA50: ${formatNumber(analysis.basic?.ema50)}`,
+      `EMA200: ${formatNumber(analysis.basic?.ema200)}`,
+      `Direction: ${formatDirection(analysis.basic?.direction)}`
+    ].join("\n");
+  }
+
+  return formatAnalysis(
+    analysis
+  );
+}
+
+
+async function sendTelegramMessage(
+  chatId,
+  text,
+  env
+) {
+  if (
+    !env ||
+    !env.TELEGRAM_BOT_TOKEN
+  ) {
+    throw new Error(
+      "TELEGRAM_BOT_TOKEN is not configured"
+    );
+  }
+
+  const url =
+    `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`;
+
+  const response =
+    await fetch(
+      url,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type":
+            "application/json"
+        },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: text
+        })
+      }
+    );
+
+  if (!response.ok) {
+    throw new Error(
+      `Telegram error: ${response.status}`
+    );
+  }
+
+  return response.json();
+}
+
+async function handleTelegramUpdate(
+  update,
+  env
+) {
+  const message =
+    update?.message;
+
+  if (!message) {
+    return {
+      ok: true
+    };
+  }
+
+  const chatId =
+    message.chat?.id;
+
+  const text =
+    message.text || "";
+
+  if (!chatId) {
+    return {
+      ok: true
+    };
+  }
+
+  if (
+    text.trim() === "/start"
+  ) {
+    await sendTelegramMessage(
+      chatId,
+      [
+        "🤖 Trading Analyst Bot",
+        "",
+        "Ask me anything about the market.",
+        "",
+        "Examples:",
+        "• Analyze EURUSD",
+        "• Support EURUSD 1H",
+        "• Resistance GBPUSD 1H",
+        "• Trend speed EURUSD 1H",
+        "• Pullback EURCAD 2H",
+        "• RSI EURUSD 15M",
+        "• MACD GBPUSD 1H",
+        "• AO EURUSD 1H",
+        "• Market structure EURUSD 4H",
+        "• FVG EURUSD 1H",
+        "• Order block EURUSD 1H"
+      ].join("\n"),
+      env
+    );
+
+    return {
+      ok: true
+    };
+  }
+
+  if (
+    text.trim() === "/help"
+  ) {
+    await sendTelegramMessage(
+      chatId,
+      [
+        "📚 Trading Analyst Bot",
+        "",
+        "You can ask natural-language trading questions.",
+        "",
+        "Examples:",
+        "Support EURUSD 1H",
+        "Trend speed EURUSD 1H",
+        "Pullback EURCAD 2H",
+        "RSI GBPUSD 15M",
+        "MACD EURUSD 1H",
+        "AO EURUSD 1H",
+        "Structure EURUSD 4H",
+        "FVG EURUSD 1H",
+        "Order block EURUSD 1H",
+        "Analyze EURUSD"
+      ].join("\n"),
+      env
+    );
+
+    return {
+      ok: true
+    };
+  }
+
+  if (
+    !text.trim()
+  ) {
+    return {
+      ok: true
+    };
+  }
+
+  try {
+    const answer =
+      await answerTradingRequest(
+        text,
+        env
+      );
+
+    await sendTelegramMessage(
+      chatId,
+      answer,
+      env
+    );
+  } catch (error) {
+    await sendTelegramMessage(
+      chatId,
+      `❌ Analysis error:\n${error.message}`,
+      env
+    );
   }
 
   return {
-    input,
-    symbol,
-    timeframe,
-    intent
+    ok: true
   };
 }
 
-async function answerTradingRequest(text, env) {
-  const request = parseTradingRequest(text);
-
-  if (!request.symbol) {
-    return [
-      "TRADING ANALYST",
-      "==============================",
-      "",
-      "I couldn't identify the asset.",
-      "",
-      "Examples:",
-      "support EURUSD 1H",
-      "trend speed EURUSD 1H",
-      "pullback EURUSD 2H",
-      "analyze BTCUSD 4H"
-    ].join("\n");
-  }
-
-  let candles = await getYahooData(
-    request.symbol,
-    request.timeframe,
+export default {
+  async fetch(
+    request,
     env
-  );
+  ) {
+    const url =
+      new URL(request.url);
 
-  candles = removeIncompleteCandle(
-    candles,
-    request.timeframe
-  );
+    if (
+      url.pathname === "/"
+    ) {
+      return new Response(
+        "Trading Analyst Bot is running.",
+        {
+          status: 200
+        }
+      );
+    }
 
-  const a = fullAnalysis(candles);
+    if (
+      url.pathname === "/test"
+    ) {
+      try {
+        const symbol =
+          url.searchParams.get(
+            "symbol"
+          ) || "EURUSD";
 
-  if (request.intent === "SUPPORT") {
-    return [
-      "MAIN SUPPORT",
-      "==============================",
-      `ASSET       : ${request.symbol}`,
-      `TIMEFRAME   : ${request.timeframe}`,
-      `PRICE       : ${formatNumber(a.price)}`,
-      "",
-      `SUPPORT     : ${
-        a.support
-          ? formatNumber(a.support.price)
-          : "N/A"
-      }`,
-      `ZONE        : ${formatZone(a.supportZone)}`,
-      `TOUCHES     : ${
-        a.support
-          ? a.support.touches
-          : "N/A"
-      }`,
-      "",
-      `TREND       : ${a.direction}`,
-      `PULLBACK    : ${a.pullback.status}`
-    ].join("\n");
+        const timeframe =
+          normalizeTimeframe(
+            url.searchParams.get(
+              "tf"
+            ) || "1H"
+          );
+
+        const analysis =
+          await fullAnalysis(
+            symbol,
+            timeframe,
+            env
+          );
+
+        analysis.symbol =
+          normalizeSymbol(
+            symbol
+          );
+
+        analysis.timeframe =
+          timeframe;
+
+        return new Response(
+          JSON.stringify(
+            analysis,
+            null,
+            2
+          ),
+          {
+            status: 200,
+            headers: {
+              "Content-Type":
+                "application/json"
+            }
+          }
+        );
+      } catch (error) {
+        return new Response(
+          JSON.stringify({
+            error:
+              error.message
+          }),
+          {
+            status: 500,
+            headers: {
+              "Content-Type":
+                "application/json"
+            }
+          }
+        );
+      }
+    }
+
+    if (
+      url.pathname === "/ask"
+    ) {
+      try {
+        const question =
+          url.searchParams.get(
+            "q"
+          );
+
+        if (!question) {
+          return new Response(
+            "Missing q parameter.",
+            {
+              status: 400
+            }
+          );
+        }
+
+        const answer =
+          await answerTradingRequest(
+            question,
+            env
+          );
+
+        return new Response(
+          answer,
+          {
+            status: 200,
+            headers: {
+              "Content-Type":
+                "text/plain; charset=utf-8"
+            }
+          }
+        );
+      } catch (error) {
+        return new Response(
+          `Error: ${error.message}`,
+          {
+            status: 500
+          }
+        );
+      }
+    }
+
+    if (
+      url.pathname === "/telegram" &&
+      request.method === "POST"
+    ) {
+      try {
+        const update =
+          await request.json();
+
+        await handleTelegramUpdate(
+          update,
+          env
+        );
+
+        return new Response(
+          "OK",
+          {
+            status: 200
+          }
+        );
+      } catch (error) {
+        return new Response(
+          `Telegram error: ${error.message}`,
+          {
+            status: 500
+          }
+        );
+      }
+    }
+
+    return new Response(
+      "Not found.",
+      {
+        status: 404
+      }
+    );
   }
+};
 
-  if (request.intent === "RESISTANCE") {
-    return [
-      "MAIN RESISTANCE",
-      "==============================",
-      `ASSET       : ${request.symbol}`,
-      `TIMEFRAME   : ${request.timeframe}`,
-      `PRICE       : ${formatNumber(a.price)}`,
-      "",
-      `RESISTANCE  : ${
-        a.resistance
-          ? formatNumber(a.resistance.price)
-          : "N/A"
-      }`,
-      `ZONE        : ${formatZone(a.resistanceZone)}`,
-      `TOUCHES     : ${
-        a.resistance
-          ? a.resistance.touches
-          : "N/A"
-      }`,
-      "",
-      `TREND       : ${a.direction}`,
-      `PULLBACK    : ${a.pullback.status}`
-    ].join("\n");
-  }
-
-  if (request.intent === "TREND_SPEED") {
-    return [
-      "TREND SPEED",
-      "==============================",
-      `ASSET       : ${request.symbol}`,
-      `TIMEFRAME   : ${request.timeframe}`,
-      `DIRECTION   : ${a.direction}`,
-      "",
-      `SPEED       : ${a.speed.classification}`,
-      `CHANGE      : ${formatNumber(a.speed.value)}`,
-      `PERCENT     : ${
-        a.speed.percentChange != null
-          ? a.speed.percentChange.toFixed(2) + "%"
-          : "N/A"
-      }`,
-      `ATR-NORMAL  : ${
-        a.speed.normalized != null
-          ? a.speed.normalized.toFixed(2)
-          : "N/A"
-      }`
-    ].join("\n");
-  }
-
-  if (request.intent === "PULLBACK") {
-    return [
-      "PULLBACK ANALYSIS",
-      "==============================",
-      `ASSET       : ${request.symbol}`,
-      `TIMEFRAME   : ${request.timeframe}`,
-      "",
-      `TREND       : ${a.direction}`,
-      `STATUS      : ${a.pullback.status}`,
-      `DIRECTION   : ${a.pullback.direction}`,
-      `DETAIL      : ${a.pullback.detail}`,
-      "",
-      `PRICE       : ${formatNumber(a.price)}`,
-      `EMA 20      : ${formatNumber(a.ema20)}`,
-      `EMA 50      : ${formatNumber(a.ema50)}`,
-      `ATR         : ${formatNumber(a.atr)}`
-    ].join("\n");
-  }
-
-  if (request.intent === "RSI") {
-    return [
-      "RSI ANALYSIS",
-      "==============================",
-      `ASSET       : ${request.symbol}`,
-      `TIMEFRAME   : ${request.timeframe}`,
-      "",
-      `RSI(14)     : ${formatNumber(a.rsi)}`,
-      `TREND       : ${a.direction}`
-    ].join("\n");
-  }
-
-  if (request.intent === "MACD") {
-    return [
-      "MACD ANALYSIS",
-      "==============================",
-      `ASSET       : ${request.symbol}`,
-      `TIMEFRAME   : ${request.timeframe}`,
-      "",
-      `MACD        : ${formatNumber(a.macd)}`,
-      `TREND       : ${a.direction}`
-    ].join("\n");
-  }
-
-  if (request.intent === "AO") {
-    return [
-      "AWESOME OSCILLATOR",
-      "==============================",
-      `ASSET       : ${request.symbol}`,
-      `TIMEFRAME   : ${request.timeframe}`,
-      "",
-      `AO          : ${formatNumber(a.ao)}`,
-      `TREND       : ${a.direction}`
-    ].join("\n");
-  }
-
-  if (request.intent === "PREMIUM_DISCOUNT") {
-    return [
-      "PREMIUM / DISCOUNT",
-      "==============================",
-      `ASSET       : ${request.symbol}`,
-      `TIMEFRAME   : ${request.timeframe}`,
-      "",
-      `ZONE        : ${a.premiumDiscount.zone}`,
-      `SWING HIGH  : ${formatNumber(a.premiumDiscount.high)}`,
-      `EQUILIBRIUM : ${formatNumber(a.premiumDiscount.equilibrium)}`,
-      `SWING LOW   : ${formatNumber(a.premiumDiscount.low)}`,
-      `PRICE       : ${formatNumber(a.price)}`
-    ].join("\n");
-  }
-
-  if (request.intent === "STRUCTURE") {
-    return [
-      "MARKET STRUCTURE",
-      "==============================",
-      `ASSET       : ${request.symbol}`,
-      `TIMEFRAME   : ${request.timeframe}`,
-      "",
-      `DIRECTION   : ${a.structure.direction}`,
-      `STRUCTURE   : ${a.structure.structure}`,
-      `PRICE       : ${formatNumber(a.price)}`
-    ].join("\n");
-  }
-
-  if (request.intent === "TREND") {
-    return [
-      "TREND ANALYSIS",
-      "==============================",
-      `ASSET       : ${request.symbol}`,
-      `TIMEFRAME   : ${request.timeframe}`,
-      "",
-      `DIRECTION   : ${a.direction}`,
-      `STRENGTH    : ${a.strength}`,
-      `STRUCTURE   : ${a.structure.structure}`,
-      `SPEED       : ${a.speed.classification}`,
-      `PULLBACK    : ${a.pullback.status}`
-    ].join("\n");
-  }
-
-  return analysisReport(
-    request.symbol,
-    request.timeframe,
-    a
-  );
-}
