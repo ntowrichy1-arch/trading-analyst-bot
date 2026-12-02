@@ -627,7 +627,7 @@ function detectDirectionalChange(candles) {
 
 
 function findSupportResistance(candles) {
-  if (!candles || candles.length < 5) {
+  if (!candles || candles.length < 20) {
     return {
       support: null,
       resistance: null,
@@ -639,11 +639,22 @@ function findSupportResistance(candles) {
   const price =
     Number(candles[candles.length - 1].close);
 
-  const highs =
-    getSwingHighs(candles);
+  if (!Number.isFinite(price) || price <= 0) {
+    return {
+      support: null,
+      resistance: null,
+      supports: [],
+      resistances: []
+    };
+  }
 
-  const lows =
-    getSwingLows(candles);
+  /*
+   * The same function works for every timeframe because
+   * it analyzes the candles supplied for that timeframe.
+   */
+
+  const highs = getSwingHighs(candles);
+  const lows = getSwingLows(candles);
 
   let supportCandidates =
     lows
@@ -656,16 +667,37 @@ function findSupportResistance(candles) {
       .filter(x => Number.isFinite(x) && x > price);
 
   /*
-   * Fallback:
-   * If swing detection does not produce usable levels,
-   * use recent candle lows/highs instead.
+   * Minimum meaningful distance.
+   * This prevents a candle high/low that is only a tiny
+   * fraction away from price from being called S/R.
+   */
+  const minimumDistance = price * 0.0005;
+
+  supportCandidates =
+    supportCandidates.filter(
+      level => price - level >= minimumDistance
+    );
+
+  resistanceCandidates =
+    resistanceCandidates.filter(
+      level => level - price >= minimumDistance
+    );
+
+  /*
+   * If swing levels are insufficient, use recent
+   * candle extremes, but apply the same distance filter.
    */
   if (supportCandidates.length === 0) {
     supportCandidates =
       candles
         .slice(-50)
         .map(c => Number(c.low))
-        .filter(x => Number.isFinite(x) && x < price);
+        .filter(
+          level =>
+            Number.isFinite(level) &&
+            level < price &&
+            price - level >= minimumDistance
+        );
   }
 
   if (resistanceCandidates.length === 0) {
@@ -673,62 +705,83 @@ function findSupportResistance(candles) {
       candles
         .slice(-50)
         .map(c => Number(c.high))
-        .filter(x => Number.isFinite(x) && x > price);
+        .filter(
+          level =>
+            Number.isFinite(level) &&
+            level > price &&
+            level - price >= minimumDistance
+        );
   }
 
-  const supports =
+  let supports =
     clusterLevels(supportCandidates)
-      .filter(level => level < price)
+      .filter(
+        level =>
+          level < price &&
+          price - level >= minimumDistance
+      )
       .sort((a, b) => b - a);
 
-  const resistances =
+  let resistances =
     clusterLevels(resistanceCandidates)
-      .filter(level => level > price)
+      .filter(
+        level =>
+          level > price &&
+          level - price >= minimumDistance
+      )
       .sort((a, b) => a - b);
 
   /*
-   * Final safety fallback:
-   * Use the nearest recent low/high if clustering
-   * produced no levels.
+   * Final fallback using broader recent extremes.
    */
   if (supports.length === 0) {
-    const recentLows =
+    const lows =
       candles
-        .slice(-20)
+        .slice(-100)
         .map(c => Number(c.low))
-        .filter(x => Number.isFinite(x) && x < price)
+        .filter(
+          level =>
+            Number.isFinite(level) &&
+            level < price &&
+            price - level >= minimumDistance
+        )
         .sort((a, b) => b - a);
 
-    if (recentLows.length) {
-      supports.push(recentLows[0]);
+    if (lows.length) {
+      supports = [lows[0]];
     }
   }
 
   if (resistances.length === 0) {
-    const recentHighs =
+    const highs =
       candles
-        .slice(-20)
+        .slice(-100)
         .map(c => Number(c.high))
-        .filter(x => Number.isFinite(x) && x > price)
+        .filter(
+          level =>
+            Number.isFinite(level) &&
+            level > price &&
+            level - price >= minimumDistance
+        )
         .sort((a, b) => a - b);
 
-    if (recentHighs.length) {
-      resistances.push(recentHighs[0]);
+    if (highs.length) {
+      resistances = [highs[0]];
     }
   }
 
   return {
-    support: supports.length
-      ? supports[0]
-      : null,
+    support:
+      supports.length ? supports[0] : null,
 
-    resistance: resistances.length
-      ? resistances[0]
-      : null,
+    resistance:
+      resistances.length ? resistances[0] : null,
 
-    supports: supports.slice(0, 3),
+    supports:
+      supports.slice(0, 3),
 
-    resistances: resistances.slice(0, 3)
+    resistances:
+      resistances.slice(0, 3)
   };
 }
 
