@@ -487,108 +487,72 @@ function clusterLevels(levels, tolerance) {
 }
 
 function getStructure(candles) {
-  const highs =
-    getSwingHighs(candles);
+  const highs = getSwingHighs(candles);
+  const lows = getSwingLows(candles);
 
-  const lows =
-    getSwingLows(candles);
+  const recentHighs = highs.slice(-4);
+  const recentLows = lows.slice(-4);
 
-  const recentHighs =
-    highs.slice(-4);
-
-  const recentLows =
-    lows.slice(-4);
-
-  let highStructure =
-    "UNCONFIRMED";
-
-  let lowStructure =
-    "UNCONFIRMED";
+  let highStructure = "UNCONFIRMED";
+  let lowStructure = "UNCONFIRMED";
 
   if (recentHighs.length >= 2) {
-    const previous =
-      recentHighs[
-        recentHighs.length - 2
-      ].price;
+    const previous = recentHighs[recentHighs.length - 2].price;
+    const current = recentHighs[recentHighs.length - 1].price;
 
-    const current =
-      recentHighs[
-        recentHighs.length - 1
-      ].price;
-
-    if (current > previous) {
-      highStructure = "HH";
-    } else if (current < previous) {
-      highStructure = "LH";
-    } else {
-      highStructure = "EQUAL";
-    }
+    if (current > previous) highStructure = "HH";
+    else if (current < previous) highStructure = "LH";
+    else highStructure = "EQUAL";
   }
 
   if (recentLows.length >= 2) {
-    const previous =
-      recentLows[
-        recentLows.length - 2
-      ].price;
+    const previous = recentLows[recentLows.length - 2].price;
+    const current = recentLows[recentLows.length - 1].price;
 
-    const current =
-      recentLows[
-        recentLows.length - 1
-      ].price;
-
-    if (current > previous) {
-      lowStructure = "HL";
-    } else if (current < previous) {
-      lowStructure = "LL";
-    } else {
-      lowStructure = "EQUAL";
-    }
+    if (current > previous) lowStructure = "HL";
+    else if (current < previous) lowStructure = "LL";
+    else lowStructure = "EQUAL";
   }
 
   let direction = "NEUTRAL";
 
-  if (
-    highStructure === "HH" &&
-    lowStructure === "HL"
-  ) {
+  if (highStructure === "HH" && lowStructure === "HL") {
     direction = "BULLISH";
-  }
-
-  if (
-    highStructure === "LH" &&
-    lowStructure === "LL"
-  ) {
+  } else if (highStructure === "LH" && lowStructure === "LL") {
     direction = "BEARISH";
+  } else if (highStructure === "HH" || lowStructure === "HL") {
+    direction = "DEVELOPING BULLISH";
+  } else if (highStructure === "LH" || lowStructure === "LL") {
+    direction = "DEVELOPING BEARISH";
   }
 
-  const price =
-    candles[candles.length - 1].close;
+  const price = candles[candles.length - 1].close;
+
+  const previousHigh =
+    recentHighs.length >= 2
+      ? recentHighs[recentHighs.length - 2].price
+      : null;
+
+  const previousLow =
+    recentLows.length >= 2
+      ? recentLows[recentLows.length - 2].price
+      : null;
 
   const latestHigh =
     recentHighs.length
-      ? recentHighs[
-          recentHighs.length - 1
-        ].price
+      ? recentHighs[recentHighs.length - 1].price
       : null;
 
   const latestLow =
     recentLows.length
-      ? recentLows[
-          recentLows.length - 1
-        ].price
+      ? recentLows[recentLows.length - 1].price
       : null;
 
   let bos = "NONE";
 
-  if (
-    latestHigh !== null &&
-    price > latestHigh
-  ) {
+  if (previousHigh !== null && price > previousHigh) {
     bos = "BULLISH BOS";
-  } else if (
-    latestLow !== null &&
-    price < latestLow
-  ) {
+  } else if (previousLow !== null && price < previousLow) {
     bos = "BEARISH BOS";
   }
 
@@ -663,70 +627,43 @@ function detectDirectionalChange(candles) {
 
 
 function findSupportResistance(candles) {
-  if (!candles || candles.length < 20) {
-    return {
-      support: null,
-      resistance: null,
-      supports: [],
-      resistances: []
-    };
-  }
+  const price = candles[candles.length - 1].close;
 
-  const price =
-    candles[candles.length - 1].close;
+  const highs = getSwingHighs(candles);
+  const lows = getSwingLows(candles);
 
-  const atr =
-    calculateATR(candles, 14) ||
-    Math.abs(
-      candles[candles.length - 1].high -
-      candles[candles.length - 1].low
-    );
+  const supports = clusterLevels(
+    lows.map(x => x.price)
+  );
 
-  const tolerance =
-    Math.max(
-      atr * 0.35,
-      price * 0.0005
-    );
+  const resistances = clusterLevels(
+    highs.map(x => x.price)
+  );
 
-  const highs =
-    getSwingHighs(candles)
-      .map(s => s.price)
-      .filter(level => level > price);
+  const supportLevels = supports
+    .filter(level => level < price)
+    .sort((a, b) => b - a);
 
-  const lows =
-    getSwingLows(candles)
-      .map(s => s.price)
-      .filter(level => level < price);
+  const resistanceLevels = resistances
+    .filter(level => level > price)
+    .sort((a, b) => a - b);
 
-  const resistances =
-    clusterLevels(
-      highs,
-      tolerance
-    ).sort(
-      (a, b) => a.price - b.price
-    );
+  const support = supportLevels.length
+    ? supportLevels[0]
+    : null;
 
-  const supports =
-    clusterLevels(
-      lows,
-      tolerance
-    ).sort(
-      (a, b) => b.price - a.price
-    );
+  const resistance = resistanceLevels.length
+    ? resistanceLevels[0]
+    : null;
+
+  const mainSupports = supportLevels.slice(0, 3);
+  const mainResistances = resistanceLevels.slice(0, 3);
 
   return {
-    support:
-      supports.length
-        ? supports[0].price
-        : null,
-
-    resistance:
-      resistances.length
-        ? resistances[0].price
-        : null,
-
-    supports,
-    resistances
+    support,
+    resistance,
+    supports: mainSupports,
+    resistances: mainResistances
   };
 }
 
@@ -1244,6 +1181,82 @@ function basicAnalysis(candles) {
   };
 }
 
+async function multiTimeframeAnalysis(symbol, env) {
+  const normalized = normalizeSymbol(symbol);
+
+  const [h4, h1, m15] = await Promise.all([
+    fullAnalysis(normalized, "4H", env),
+    fullAnalysis(normalized, "1H", env),
+    fullAnalysis(normalized, "15M", env)
+  ]);
+
+  const primary =
+    h4.basic.direction === "BULLISH"
+      ? "BULLISH"
+      : h4.basic.direction === "BEARISH"
+        ? "BEARISH"
+        : "NEUTRAL";
+
+  let phase = "NEUTRAL";
+
+  if (h1.basic.direction === primary) {
+    phase = `${primary} CONTINUATION`;
+  } else if (
+    (primary === "BULLISH" && h1.basic.direction === "BEARISH") ||
+    (primary === "BEARISH" && h1.basic.direction === "BULLISH")
+  ) {
+    phase = `${h1.basic.direction} PULLBACK`;
+  } else {
+    phase = "DEVELOPING";
+  }
+
+  let confirmation = "NEUTRAL";
+
+  if (m15.basic.direction === primary) {
+    confirmation = `${primary} CONFIRMATION`;
+  } else if (
+    (primary === "BULLISH" && m15.basic.direction === "BEARISH") ||
+    (primary === "BEARISH" && m15.basic.direction === "BULLISH")
+  ) {
+    confirmation = `${m15.basic.direction} PULLBACK`;
+  }
+
+  let decision = "WAIT";
+
+  if (
+    primary === "BULLISH" &&
+    h1.basic.direction === "BULLISH" &&
+    m15.basic.direction === "BULLISH"
+  ) {
+    decision = "BUY";
+  } else if (
+    primary === "BEARISH" &&
+    h1.basic.direction === "BEARISH" &&
+    m15.basic.direction === "BEARISH"
+  ) {
+    decision = "SELL";
+  } else if (
+    primary === "BULLISH" ||
+    primary === "BEARISH"
+  ) {
+    decision = "WATCH";
+  }
+
+  return {
+    symbol: normalized,
+    primaryDirection: primary,
+    primaryTimeframe: "4H",
+    marketPhase: phase,
+    confirmation,
+    decision,
+    timeframes: {
+      "4H": h4,
+      "1H": h1,
+      "15M": m15
+    }
+  };
+}
+
 async function fullAnalysis(
   symbol,
   timeframe,
@@ -1661,7 +1674,7 @@ function formatAnalysis(analysis) {
   );
 
   lines.push(
-    `Speed: ${formatDirection(analysis.speed?.status)}`
+    `Speed: ${formatDirection(analysis.speed?.speed)}`
   );
 
   lines.push(
@@ -1689,11 +1702,11 @@ function formatAnalysis(analysis) {
   lines.push("🎯 SUPPORT / RESISTANCE");
 
   lines.push(
-    `Support: ${formatNumber(analysis.supportResistance?.support)}`
+    `Support: ${formatNumber(analysis.support)}`
   );
 
   lines.push(
-    `Resistance: ${formatNumber(analysis.supportResistance?.resistance)}`
+    `Resistance: ${formatNumber(analysis.resistance)}`
   );
 
   lines.push("");
@@ -1742,11 +1755,11 @@ function formatAnalysis(analysis) {
   lines.push("💧 SMC / ICT");
 
   lines.push(
-    `FVG: ${formatDirection(analysis.fvg?.direction)}`
+    `FVG: ${formatDirection(analysis.fvg?.bullish ? "BULLISH" : analysis.fvg?.bearish ? "BEARISH" : "NONE")}`
   );
 
   lines.push(
-    `Order Block: ${formatDirection(analysis.orderBlock?.direction)}`
+    `Order Block: ${formatDirection(analysis.orderBlock?.type)}`
   );
 
   lines.push(
@@ -1985,6 +1998,42 @@ async function answerTradingRequest(
   const requestType =
     detectRequestType(text);
 
+  if (
+    requestType === "analysis" &&
+    !extractTimeframe(text)
+  ) {
+    const mtf =
+      await multiTimeframeAnalysis(
+        symbol,
+        env
+      );
+
+    const h4 = mtf.timeframes["4H"];
+    const h1 = mtf.timeframes["1H"];
+    const m15 = mtf.timeframes["15M"];
+
+    return [
+      `📊 ${displaySymbol(mtf.symbol)} MULTI-TIMEFRAME ANALYSIS`,
+      "",
+      `🎯 PRIMARY DIRECTION: ${formatDirection(mtf.primaryDirection)}`,
+      `⏱️ Primary Timeframe: 4H`,
+      "",
+      `4H Structure: ${formatDirection(h4.structure?.direction)}`,
+      `4H Trend: ${formatDirection(h4.basic?.direction)}`,
+      `4H Directional Change: ${formatDirection(h4.directionalChange)}`,
+      "",
+      `1H Market Phase: ${formatDirection(mtf.marketPhase)}`,
+      `1H Trend: ${formatDirection(h1.basic?.direction)}`,
+      `1H Pullback: ${formatDirection(h1.pullback?.status)}`,
+      "",
+      `15M Confirmation: ${formatDirection(mtf.confirmation)}`,
+      `15M Trend: ${formatDirection(m15.basic?.direction)}`,
+      `15M Structure: ${formatDirection(m15.structure?.direction)}`,
+      "",
+      `🚦 FINAL DECISION: ${mtf.decision}`
+    ].join("\n");
+  }
+
   const analysis =
     await fullAnalysis(
       symbol,
@@ -2003,11 +2052,11 @@ async function answerTradingRequest(
       `📍 ${displaySymbol(analysis.symbol)} SUPPORT`,
       `⏱️ ${timeframe}`,
       "",
-      `Main Support: ${formatNumber(analysis.supportResistance?.support)}`,
+      `Main Support: ${formatNumber(analysis.support)}`,
       `Current Price: ${formatNumber(analysis.price)}`,
       `Distance: ${formatDistance(
         analysis.price,
-        analysis.supportResistance?.support
+        analysis.support
       )}`,
       "",
       `Structure: ${formatDirection(analysis.structure?.direction)}`,
@@ -2021,11 +2070,11 @@ async function answerTradingRequest(
       `📍 ${displaySymbol(analysis.symbol)} RESISTANCE`,
       `⏱️ ${timeframe}`,
       "",
-      `Main Resistance: ${formatNumber(analysis.supportResistance?.resistance)}`,
+      `Main Resistance: ${formatNumber(analysis.resistance)}`,
       `Current Price: ${formatNumber(analysis.price)}`,
       `Distance: ${formatDistance(
         analysis.price,
-        analysis.supportResistance?.resistance
+        analysis.resistance
       )}`,
       "",
       `Structure: ${formatDirection(analysis.structure?.direction)}`,
@@ -2039,9 +2088,9 @@ async function answerTradingRequest(
       `⏱️ ${timeframe}`,
       "",
       `Direction: ${formatDirection(analysis.basic?.direction)}`,
-      `Speed: ${formatDirection(analysis.speed?.status)}`,
+      `Speed: ${formatDirection(analysis.speed?.speed)}`,
       `Speed Value: ${formatPercent(analysis.speed?.value)}`,
-      `Acceleration: ${formatPercent(analysis.speed?.acceleration)}`,
+      `Acceleration: ${formatNumber(analysis.speed?.acceleration)} ATR`,
       "",
       `Momentum: ${formatDirection(analysis.macd?.direction)}`
     ].join("\n");
@@ -2100,7 +2149,7 @@ async function answerTradingRequest(
       "",
       `ATR: ${formatNumber(analysis.basic?.atr)}`,
       `Price: ${formatNumber(analysis.price)}`,
-      `Volatility: ${formatDirection(analysis.speed?.status)}`
+      `Volatility: ${formatDirection(analysis.speed?.speed)}`
     ].join("\n");
   }
 
@@ -2111,10 +2160,10 @@ async function answerTradingRequest(
       "",
       `Structure: ${formatDirection(analysis.structure?.direction)}`,
       `BOS: ${formatDirection(analysis.structure?.bos)}`,
-      `Higher High: ${analysis.structure?.higherHigh ? "YES" : "NO"}`,
-      `Higher Low: ${analysis.structure?.higherLow ? "YES" : "NO"}`,
-      `Lower High: ${analysis.structure?.lowerHigh ? "YES" : "NO"}`,
-      `Lower Low: ${analysis.structure?.lowerLow ? "YES" : "NO"}`
+      `Higher High: ${analysis.structure?.highStructure === "HH" ? "YES" : "NO"}`,
+      `Higher Low: ${analysis.structure?.lowStructure === "HL" ? "YES" : "NO"}`,
+      `Lower High: ${analysis.structure?.highStructure === "LH" ? "YES" : "NO"}`,
+      `Lower Low: ${analysis.structure?.lowStructure === "LL" ? "YES" : "NO"}`
     ].join("\n");
   }
 
@@ -2137,7 +2186,7 @@ async function answerTradingRequest(
       `🧠 ${displaySymbol(analysis.symbol)} FVG`,
       `⏱️ ${timeframe}`,
       "",
-      `Direction: ${formatDirection(analysis.fvg?.direction)}`,
+      `Direction: ${formatDirection(analysis.fvg?.bullish ? "BULLISH" : analysis.fvg?.bearish ? "BEARISH" : "NONE")}`,
       `Zone: ${formatNumber(analysis.fvg?.low)} - ${formatNumber(analysis.fvg?.high)}`
     ].join("\n");
   }
@@ -2147,7 +2196,7 @@ async function answerTradingRequest(
       `🧠 ${displaySymbol(analysis.symbol)} ORDER BLOCK`,
       `⏱️ ${timeframe}`,
       "",
-      `Direction: ${formatDirection(analysis.orderBlock?.direction)}`,
+      `Direction: ${formatDirection(analysis.orderBlock?.type)}`,
       `Zone: ${formatNumber(analysis.orderBlock?.low)} - ${formatNumber(analysis.orderBlock?.high)}`
     ].join("\n");
   }
