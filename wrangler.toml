@@ -1,3 +1,7 @@
 name = "trading-analyst-bot"
 main = "worker.js"
 compatibility_date = "2026-12-01"
+
+[[kv_namespaces]]
+binding = "WATCHES"
+id = "af0eda4ac1954e169748cb66705b4404"

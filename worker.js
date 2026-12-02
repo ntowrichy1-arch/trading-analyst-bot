@@ -2238,6 +2238,290 @@ async function answerTradingRequest(
 }
 
 
+
+async function getWatches(env, chatId) {
+  if (!env.WATCHES) {
+    throw new Error("WATCHES KV is not configured");
+  }
+
+  const data = await env.WATCHES.get(
+    `chat:${chatId}`,
+    "json"
+  );
+
+  return Array.isArray(data) ? data : [];
+}
+
+async function saveWatches(env, chatId, watches) {
+  if (!env.WATCHES) {
+    throw new Error("WATCHES KV is not configured");
+  }
+
+  await env.WATCHES.put(
+    `chat:${chatId}`,
+    JSON.stringify(watches)
+  );
+}
+
+function parseWatchRequest(text) {
+  const input = text.trim().replace(/\s+/g, " ");
+
+  const match = input.match(
+    /^(?:watch|alert(?:\s+me)?(?:\s+when)?)\s+([A-Za-z0-9._/-]+)\s+(support|resistance|trend(?:\s+change)?|bullish|bearish)(?:\s+(5M|15M|1H|2H|4H|1D|1W))?$/i
+  );
+
+  if (!match) return null;
+
+  const symbol = normalizeSymbol(match[1]);
+  const rawType = match[2].toUpperCase();
+  const timeframe = normalizeTimeframe(match[3] || "1H");
+
+  let type = "TREND";
+  let target = null;
+
+  if (rawType === "SUPPORT") {
+    type = "SUPPORT";
+  } else if (rawType === "RESISTANCE") {
+    type = "RESISTANCE";
+  } else if (
+    rawType === "BULLISH" ||
+    rawType === "BEARISH"
+  ) {
+    target = rawType;
+  }
+
+  return {
+    symbol,
+    type,
+    timeframe,
+    target
+  };
+}
+
+function watchDescription(watch, index) {
+  if (watch.type === "SUPPORT") {
+    return `${index}. ${watch.symbol} support ${watch.timeframe}`;
+  }
+
+  if (watch.type === "RESISTANCE") {
+    return `${index}. ${watch.symbol} resistance ${watch.timeframe}`;
+  }
+
+  return `${index}. ${watch.symbol} trend ${watch.target} ${watch.timeframe}`;
+}
+
+async function addWatch(env, chatId, request) {
+  const watches = await getWatches(env, chatId);
+
+  const existing = watches.find(
+    watch =>
+      watch.symbol === request.symbol &&
+      watch.type === request.type &&
+      watch.timeframe === request.timeframe &&
+      watch.target === request.target
+  );
+
+  if (existing) {
+    return {
+      added: false,
+      message: "⚠️ That watch is already active."
+    };
+  }
+
+  const watch = {
+    id: crypto.randomUUID(),
+    symbol: request.symbol,
+    type: request.type,
+    timeframe: request.timeframe,
+    target: request.target,
+    createdAt: Date.now()
+  };
+
+  watches.push(watch);
+
+  await saveWatches(
+    env,
+    chatId,
+    watches
+  );
+
+  return {
+    added: true,
+    watch
+  };
+}
+
+async function removeWatch(env, chatId, index) {
+  const watches = await getWatches(env, chatId);
+
+  if (
+    index < 1 ||
+    index > watches.length
+  ) {
+    return false;
+  }
+
+  watches.splice(index - 1, 1);
+
+  await saveWatches(
+    env,
+    chatId,
+    watches
+  );
+
+  return true;
+}
+
+async function formatWatchList(env, chatId) {
+  const watches = await getWatches(env, chatId);
+
+  if (!watches.length) {
+    return [
+      "👀 ACTIVE WATCHES",
+      "",
+      "No active watches."
+    ].join("\n");
+  }
+
+  return [
+    "👀 ACTIVE WATCHES",
+    "",
+    ...watches.map(
+      (watch, index) =>
+        watchDescription(watch, index + 1)
+    ),
+    "",
+    "Use /stopwatch NUMBER to remove a watch."
+  ].join("\n");
+}
+
+async function checkWatch(watch, env) {
+  const analysis = await fullAnalysis(
+    watch.symbol,
+    watch.timeframe,
+    env
+  );
+
+  const price = analysis?.basic?.price;
+
+  if (
+    typeof price !== "number" ||
+    !Number.isFinite(price)
+  ) {
+    return null;
+  }
+
+  if (watch.type === "SUPPORT") {
+    const support =
+      analysis?.supportResistance?.support;
+
+    if (
+      typeof support === "number" &&
+      price <= support
+    ) {
+      return {
+        triggered: true,
+        message: [
+          "🚨 WATCH TRIGGERED",
+          "",
+          `${watch.symbol} ${watch.timeframe}`,
+          "Support reached",
+          "",
+          `Price: ${price}`,
+          `Support: ${support}`
+        ].join("\n")
+      };
+    }
+  }
+
+  if (watch.type === "RESISTANCE") {
+    const resistance =
+      analysis?.supportResistance?.resistance;
+
+    if (
+      typeof resistance === "number" &&
+      price >= resistance
+    ) {
+      return {
+        triggered: true,
+        message: [
+          "🚨 WATCH TRIGGERED",
+          "",
+          `${watch.symbol} ${watch.timeframe}`,
+          "Resistance reached",
+          "",
+          `Price: ${price}`,
+          `Resistance: ${resistance}`
+        ].join("\n")
+      };
+    }
+  }
+
+  if (watch.type === "TREND") {
+    const direction =
+      analysis?.basic?.direction;
+
+    if (direction === watch.target) {
+      return {
+        triggered: true,
+        message: [
+          "🚨 WATCH TRIGGERED",
+          "",
+          `${watch.symbol} ${watch.timeframe}`,
+          `Trend is now ${watch.target}`,
+          "",
+          `Price: ${price}`,
+          `Trend: ${direction}`
+        ].join("\n")
+      };
+    }
+  }
+
+  return null;
+}
+
+async function checkAllWatches(env) {
+  if (!env.WATCHES) return;
+
+  const list = await env.WATCHES.list({
+    prefix: "chat:"
+  });
+
+  for (const key of list.keys) {
+    const chatId = key.name.slice(5);
+    const watches = await getWatches(env, chatId);
+
+    if (!watches.length) continue;
+
+    const remaining = [];
+
+    for (const watch of watches) {
+      try {
+        const result =
+          await checkWatch(watch, env);
+
+        if (result?.triggered) {
+          await sendTelegramMessage(
+            chatId,
+            result.message,
+            env
+          );
+        } else {
+          remaining.push(watch);
+        }
+      } catch (error) {
+        remaining.push(watch);
+      }
+    }
+
+    await saveWatches(
+      env,
+      chatId,
+      remaining
+    );
+  }
+}
+
 async function sendTelegramMessage(
   chatId,
   text,
@@ -2336,6 +2620,95 @@ async function handleTelegramUpdate(
     };
   }
 
+  const watchRequest =
+    parseWatchRequest(text);
+
+  if (watchRequest) {
+    try {
+      const result =
+        await addWatch(
+          env,
+          chatId,
+          watchRequest
+        );
+
+      await sendTelegramMessage(
+        chatId,
+        result.added
+          ? [
+              "👀 WATCH ADDED",
+              "",
+              watchDescription(
+                result.watch,
+                1
+              ),
+              "",
+              "I will alert you when the condition is reached."
+            ].join("\n")
+          : result.message,
+        env
+      );
+    } catch (error) {
+      await sendTelegramMessage(
+        chatId,
+        `❌ Watch error:\n${error.message}`,
+        env
+      );
+    }
+
+    return { ok: true };
+  }
+
+  if (text.trim() === "/watches") {
+    try {
+      await sendTelegramMessage(
+        chatId,
+        await formatWatchList(env, chatId),
+        env
+      );
+    } catch (error) {
+      await sendTelegramMessage(
+        chatId,
+        `❌ Watch error:\n${error.message}`,
+        env
+      );
+    }
+
+    return { ok: true };
+  }
+
+  const stopMatch =
+    text.trim().match(
+      /^\/stopwatch\s+(\d+)$/i
+    );
+
+  if (stopMatch) {
+    try {
+      const removed =
+        await removeWatch(
+          env,
+          chatId,
+          Number(stopMatch[1])
+        );
+
+      await sendTelegramMessage(
+        chatId,
+        removed
+          ? "🗑️ Watch removed."
+          : "❌ Invalid watch number.",
+        env
+      );
+    } catch (error) {
+      await sendTelegramMessage(
+        chatId,
+        `❌ Watch error:\n${error.message}`,
+        env
+      );
+    }
+
+    return { ok: true };
+  }
+
   if (
     text.trim() === "/help"
   ) {
@@ -2400,6 +2773,16 @@ async function handleTelegramUpdate(
 }
 
 export default {
+  async scheduled(
+    event,
+    env,
+    ctx
+  ) {
+    ctx.waitUntil(
+      checkAllWatches(env)
+    );
+  },
+
   async fetch(
     request,
     env
