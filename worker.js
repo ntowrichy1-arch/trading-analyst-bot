@@ -452,9 +452,32 @@ function clusterLevels(levels, tolerance) {
   }
 
   const sorted =
-    [...levels].sort(
-      (a, b) => a - b
-    );
+    [...levels]
+      .map(Number)
+      .filter(Number.isFinite)
+      .sort((a, b) => a - b);
+
+  if (!sorted.length) {
+    return [];
+  }
+
+  /*
+   * Automatically scale clustering tolerance to price.
+   * This keeps the calculation useful across forex,
+   * crypto, stocks, indices and commodities.
+   */
+  const referencePrice =
+    sorted[Math.floor(sorted.length / 2)];
+
+  const autoTolerance =
+    referencePrice > 0
+      ? referencePrice * 0.0005
+      : 0;
+
+  const effectiveTolerance =
+    Number.isFinite(tolerance) && tolerance > 0
+      ? tolerance
+      : autoTolerance;
 
   const clusters = [];
 
@@ -465,7 +488,7 @@ function clusterLevels(levels, tolerance) {
     if (
       !last ||
       Math.abs(level - last.price) >
-      tolerance
+      effectiveTolerance
     ) {
       clusters.push({
         price: level,
@@ -479,152 +502,14 @@ function clusterLevels(levels, tolerance) {
         ) /
         (last.count + 1);
 
-      last.count++;
+      last.count += 1;
     }
   }
 
-  return clusters;
+  return clusters.map(
+    cluster => cluster.price
+  );
 }
-
-function getStructure(candles) {
-  const highs = getSwingHighs(candles);
-  const lows = getSwingLows(candles);
-
-  const recentHighs = highs.slice(-4);
-  const recentLows = lows.slice(-4);
-
-  let highStructure = "UNCONFIRMED";
-  let lowStructure = "UNCONFIRMED";
-
-  if (recentHighs.length >= 2) {
-    const previous = recentHighs[recentHighs.length - 2].price;
-    const current = recentHighs[recentHighs.length - 1].price;
-
-    if (current > previous) highStructure = "HH";
-    else if (current < previous) highStructure = "LH";
-    else highStructure = "EQUAL";
-  }
-
-  if (recentLows.length >= 2) {
-    const previous = recentLows[recentLows.length - 2].price;
-    const current = recentLows[recentLows.length - 1].price;
-
-    if (current > previous) lowStructure = "HL";
-    else if (current < previous) lowStructure = "LL";
-    else lowStructure = "EQUAL";
-  }
-
-  let direction = "NEUTRAL";
-
-  if (highStructure === "HH" && lowStructure === "HL") {
-    direction = "BULLISH";
-  } else if (highStructure === "LH" && lowStructure === "LL") {
-    direction = "BEARISH";
-  } else if (highStructure === "HH" || lowStructure === "HL") {
-    direction = "DEVELOPING BULLISH";
-  } else if (highStructure === "LH" || lowStructure === "LL") {
-    direction = "DEVELOPING BEARISH";
-  }
-
-  const price = candles[candles.length - 1].close;
-
-  const previousHigh =
-    recentHighs.length >= 2
-      ? recentHighs[recentHighs.length - 2].price
-      : null;
-
-  const previousLow =
-    recentLows.length >= 2
-      ? recentLows[recentLows.length - 2].price
-      : null;
-
-  const latestHigh =
-    recentHighs.length
-      ? recentHighs[recentHighs.length - 1].price
-      : null;
-
-  const latestLow =
-    recentLows.length
-      ? recentLows[recentLows.length - 1].price
-      : null;
-
-  let bos = "NONE";
-
-  if (previousHigh !== null && price > previousHigh) {
-    bos = "BULLISH BOS";
-  } else if (previousLow !== null && price < previousLow) {
-    bos = "BEARISH BOS";
-  }
-
-  return {
-    direction,
-    highStructure,
-    lowStructure,
-    bos,
-    swingHigh: latestHigh,
-    swingLow: latestLow,
-    highs: recentHighs,
-    lows: recentLows
-  };
-}
-
-function detectDirectionalChange(candles) {
-  if (!candles || candles.length < 50) {
-    return "NONE";
-  }
-
-  const closes =
-    candles.map(
-      candle => candle.close
-    );
-
-  const ema20 =
-    ema(closes, 20);
-
-  const ema50 =
-    ema(closes, 50);
-
-  const structure =
-    getStructure(candles);
-
-  if (
-    ema20 === null ||
-    ema50 === null
-  ) {
-    return "NONE";
-  }
-
-  if (
-    ema20 > ema50 &&
-    structure.direction === "BULLISH"
-  ) {
-    return "BULLISH";
-  }
-
-  if (
-    ema20 < ema50 &&
-    structure.direction === "BEARISH"
-  ) {
-    return "BEARISH";
-  }
-
-  if (
-    ema20 > ema50 &&
-    structure.direction === "BEARISH"
-  ) {
-    return "DEVELOPING BULLISH";
-  }
-
-  if (
-    ema20 < ema50 &&
-    structure.direction === "BULLISH"
-  ) {
-    return "DEVELOPING BEARISH";
-  }
-
-  return "NONE";
-}
-
 
 function findSupportResistance(candles) {
   if (!candles || candles.length < 20) {
