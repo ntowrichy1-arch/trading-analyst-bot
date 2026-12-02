@@ -1072,21 +1072,67 @@ function calculateVolume(candles) {
       current: null,
       average: null,
       ratio: null,
-      direction: "N/A"
+      direction: "UNAVAILABLE"
     };
   }
 
   const volumes =
-    candles.map(
-      candle =>
-        Number(candle.volume || 0)
+    candles.map(candle => {
+      const value =
+        Number(candle.volume);
+
+      return Number.isFinite(value) &&
+        value > 0
+        ? value
+        : null;
+    });
+
+  const validVolumes =
+    volumes.filter(
+      value => value !== null
     );
+
+  if (validVolumes.length < 20) {
+    return {
+      current: null,
+      average: null,
+      ratio: null,
+      direction: "UNAVAILABLE"
+    };
+  }
 
   const current =
     volumes[volumes.length - 1];
 
+  if (
+    current === null ||
+    current <= 0
+  ) {
+    return {
+      current: null,
+      average: average(
+        validVolumes.slice(-20)
+      ),
+      ratio: null,
+      direction: "UNAVAILABLE"
+    };
+  }
+
   const previous =
-    volumes.slice(-21, -1);
+    volumes
+      .slice(-21, -1)
+      .filter(
+        value => value !== null
+      );
+
+  if (previous.length < 10) {
+    return {
+      current,
+      average: null,
+      ratio: null,
+      direction: "UNAVAILABLE"
+    };
+  }
 
   const averageVolume =
     average(previous);
@@ -1099,7 +1145,7 @@ function calculateVolume(candles) {
       current,
       average: averageVolume,
       ratio: null,
-      direction: "N/A"
+      direction: "UNAVAILABLE"
     };
   }
 
