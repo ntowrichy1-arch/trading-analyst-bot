@@ -2266,6 +2266,19 @@ async function saveWatches(env, chatId, watches) {
 function parseWatchRequest(text) {
   const input = text.trim().replace(/\s+/g, " ");
 
+  const priceMatch = input.match(
+    /^(?:watch|alert(?:\\s+me)?(?:\\s+when)?|send\\s+me\\s+(?:a\\s+)?signal\\s+when)\\s+([A-Za-z0-9._/-]+)\\s+(5M|15M|1H|2H|4H|1D|1W)\\s+reaches\\s+([0-9]+(?:\\.[0-9]+)?)$/i
+  );
+
+  if (priceMatch) {
+    return {
+      symbol: normalizeSymbol(priceMatch[1]),
+      type: "PRICE",
+      timeframe: normalizeTimeframe(priceMatch[2]),
+      target: Number(priceMatch[3])
+    };
+  }
+
   const pullbackEndMatch = input.match(
     /^(?:watch|alert(?:\s+me)?(?:\s+when)?|send\s+me\s+(?:a\s+)?signal\s+when)\s+([A-Za-z0-9._/-]+)\s+(5M|15M|1H|2H|4H|1D|1W)\s+(bullish|bearish)\s+pullback\s+ends?$/i
   );
@@ -2324,6 +2337,10 @@ function watchDescription(watch, index) {
     return `${index}. ${watch.symbol} ${watch.timeframe} ${watch.target} pullback ends`;
   }
 
+  if (watch.type === "PRICE") {
+    return `${index}. ${watch.symbol} ${watch.timeframe} reaches ${watch.target}`;
+  }
+
   return `${index}. ${watch.symbol} trend ${watch.target} ${watch.timeframe}`;
 }
 
@@ -2345,12 +2362,38 @@ async function addWatch(env, chatId, request) {
     };
   }
 
+  let priceDirection = null;
+
+  if (request.type === "PRICE") {
+    const analysis = await fullAnalysis(
+      request.symbol,
+      request.timeframe,
+      env
+    );
+
+    const currentPrice = analysis?.basic?.price;
+
+    if (
+      typeof currentPrice === "number" &&
+      Number.isFinite(currentPrice)
+    ) {
+      if (currentPrice < request.target) {
+        priceDirection = "UP";
+      } else if (currentPrice > request.target) {
+        priceDirection = "DOWN";
+      } else {
+        priceDirection = "REACHED";
+      }
+    }
+  }
+
   const watch = {
     id: crypto.randomUUID(),
     symbol: request.symbol,
     type: request.type,
     timeframe: request.timeframe,
     target: request.target,
+    priceDirection,
     createdAt: Date.now()
   };
 
@@ -2426,6 +2469,31 @@ async function checkWatch(watch, env) {
     !Number.isFinite(price)
   ) {
     return null;
+  }
+
+  if (watch.type === "PRICE") {
+    const target = Number(watch.target);
+
+    if (
+      Number.isFinite(target) &&
+      (
+        watch.priceDirection === "REACHED" ||
+        (watch.priceDirection === "UP" && price >= target) ||
+        (watch.priceDirection === "DOWN" && price <= target)
+      )
+    ) {
+      return {
+        triggered: true,
+        message: [
+          "🚨 PRICE TARGET REACHED",
+          "",
+          `${watch.symbol} ${watch.timeframe}`,
+          `Target: ${target}`,
+          "",
+          `Price: ${price}`
+        ].join("\n")
+      };
+    }
   }
 
   if (watch.type === "SUPPORT") {
