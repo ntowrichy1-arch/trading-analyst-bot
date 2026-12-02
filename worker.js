@@ -2266,6 +2266,19 @@ async function saveWatches(env, chatId, watches) {
 function parseWatchRequest(text) {
   const input = text.trim().replace(/\s+/g, " ");
 
+  const pullbackEndMatch = input.match(
+    /^(?:watch|alert(?:\s+me)?(?:\s+when)?)\s+([A-Za-z0-9._/-]+)\s+(5M|15M|1H|2H|4H|1D|1W)\s+(bullish|bearish)\s+pullback\s+ends?$/i
+  );
+
+  if (pullbackEndMatch) {
+    return {
+      symbol: normalizeSymbol(pullbackEndMatch[1]),
+      type: "PULLBACK_END",
+      timeframe: normalizeTimeframe(pullbackEndMatch[2]),
+      target: pullbackEndMatch[3].toUpperCase()
+    };
+  }
+
   const match = input.match(
     /^(?:watch|alert(?:\s+me)?(?:\s+when)?)\s+([A-Za-z0-9._/-]+)\s+(support|resistance|trend(?:\s+change)?|bullish|bearish)(?:\s+(5M|15M|1H|2H|4H|1D|1W))?$/i
   );
@@ -2305,6 +2318,10 @@ function watchDescription(watch, index) {
 
   if (watch.type === "RESISTANCE") {
     return `${index}. ${watch.symbol} resistance ${watch.timeframe}`;
+  }
+
+  if (watch.type === "PULLBACK_END") {
+    return `${index}. ${watch.symbol} ${watch.timeframe} ${watch.target} pullback ends`;
   }
 
   return `${index}. ${watch.symbol} trend ${watch.target} ${watch.timeframe}`;
@@ -2452,6 +2469,30 @@ async function checkWatch(watch, env) {
           "",
           `Price: ${price}`,
           `Resistance: ${resistance}`
+        ].join("\n")
+      };
+    }
+  }
+
+  if (watch.type === "PULLBACK_END") {
+    const pullback =
+      analysis?.pullback;
+
+    if (
+      pullback?.status === "ENDED" &&
+      pullback?.direction === watch.target
+    ) {
+      return {
+        triggered: true,
+        message: [
+          "🚨 PULLBACK ENDED",
+          "",
+          `${watch.symbol} ${watch.timeframe}`,
+          `${watch.target} pullback has ended`,
+          "",
+          `Price: ${price}`,
+          `Trend: ${analysis?.basic?.direction || "N/A"}`,
+          `Structure: ${analysis?.structure || "N/A"}`
         ].join("\n")
       };
     }
