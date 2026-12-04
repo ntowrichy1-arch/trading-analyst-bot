@@ -1404,15 +1404,6 @@ async function getMarketData(
   timeframe,
   env
 ) {
-  if (
-    !env ||
-    !env.TWELVE_DATA_API_KEY
-  ) {
-    throw new Error(
-      "TWELVE_DATA_API_KEY is not configured"
-    );
-  }
-
   const tf =
     normalizeTimeframe(
       timeframe
@@ -1421,32 +1412,84 @@ async function getMarketData(
   const setting =
     TIMEFRAMES[tf];
 
-  const requestSymbol =
-    normalizeSymbol(
-      symbol
+  if (!setting) {
+    throw new Error(
+      `Unsupported timeframe: ${timeframe}`
     );
+  }
+
+  const normalized =
+    normalizeSymbol(symbol);
+
+  let yahooSymbol =
+    normalized;
+
+  if (
+    FOREX_PAIRS[normalized] ||
+    normalized.includes("/")
+  ) {
+    const pair =
+      normalized.replace(
+        "/",
+        ""
+      );
+
+    yahooSymbol =
+      `${pair}=X`;
+  } else if (
+    CRYPTO[normalized]
+  ) {
+    yahooSymbol =
+      CRYPTO[normalized];
+  }
+
+  const yahooIntervals = {
+    "5M": "5m",
+    "15M": "15m",
+    "1H": "1h",
+    "2H": "1h",
+    "4H": "1h",
+    "1D": "1d",
+    "1W": "1wk"
+  };
+
+  const yahooPeriods = {
+    "5M":  "5d",
+    "15M": "10d",
+    "1H":  "30d",
+    "2H":  "30d",
+    "4H":  "3mo",
+    "1D":  "2y",
+    "1W":  "5y"
+  };
+
+  const interval =
+    yahooIntervals[tf];
+
+  const range =
+    yahooPeriods[tf];
 
   const url =
-    new URL(TWELVE_DATA);
-
-  url.searchParams.set(
-    "symbol",
-    requestSymbol
-  );
+    new URL(
+      "https://query1.finance.yahoo.com/v8/finance/chart/" +
+      encodeURIComponent(
+        yahooSymbol
+      )
+    );
 
   url.searchParams.set(
     "interval",
-    setting.interval
+    interval
   );
 
   url.searchParams.set(
-    "outputsize",
-    "500"
+    "range",
+    range
   );
 
   url.searchParams.set(
-    "timezone",
-    "UTC"
+    "includePrePost",
+    "false"
   );
 
   const response =
@@ -1454,73 +1497,97 @@ async function getMarketData(
       url.toString(),
       {
         headers: {
-          "Authorization":
-            "apikey " +
-            env.TWELVE_DATA_API_KEY
+          "User-Agent":
+            "Mozilla/5.0"
         }
       }
     );
 
   if (!response.ok) {
     throw new Error(
-      `Twelve Data error: ${response.status}`
+      `Yahoo Finance error: ${response.status}`
     );
   }
 
   const data =
     await response.json();
 
+  const result =
+    data?.chart?.result?.[0];
+
   if (
-    data.status === "error" ||
-    !data.values
+    !result ||
+    !result.timestamp ||
+    !result.indicators?.quote?.[0]
   ) {
     throw new Error(
-      data.message ||
       "No market data returned"
     );
   }
 
-  let candles =
-    data.values
-      .reverse()
-      .map(row => ({
-        time:
-          new Date(
-            row.datetime.replace(
-              " ",
-              "T"
-            ) + "Z"
-          ).getTime(),
+  const quote =
+    result.indicators.quote[0];
 
-        open:
-          Number(row.open),
+  const candles = [];
 
-        high:
-          Number(row.high),
-
-        low:
-          Number(row.low),
-
-        close:
-          Number(row.close),
-
-        volume:
-          Number(row.volume || 0)
-      }))
-      .filter(candle =>
-        Number.isFinite(
-          candle.open
-        ) &&
-        Number.isFinite(
-          candle.high
-        ) &&
-        Number.isFinite(
-          candle.low
-        ) &&
-        Number.isFinite(
-          candle.close
-        )
+  for (
+    let i = 0;
+    i < result.timestamp.length;
+    i++
+  ) {
+    const open =
+      Number(
+        quote.open?.[i]
       );
+
+    const high =
+      Number(
+        quote.high?.[i]
+      );
+
+    const low =
+      Number(
+        quote.low?.[i]
+      );
+
+    const close =
+      Number(
+        quote.close?.[i]
+      );
+
+    const volume =
+      Number(
+        quote.volume?.[i] || 0
+      );
+
+    if (
+      !Number.isFinite(open) ||
+      !Number.isFinite(high) ||
+      !Number.isFinite(low) ||
+      !Number.isFinite(close)
+    ) {
+      continue;
+    }
+
+    candles.push({
+      time:
+        Number(
+          result.timestamp[i]
+        ) * 1000,
+
+      open,
+      high,
+      low,
+      close,
+      volume
+    });
+  }
+
+  if (!candles.length) {
+    throw new Error(
+      "No valid market candles returned"
+    );
+  }
 
   if (
     tf === "2H" ||
@@ -1591,7 +1658,11 @@ async function getMarketData(
       }
     }
 
-    candles = grouped;
+    candles.splice(
+      0,
+      candles.length,
+      ...grouped
+    );
   }
 
   return removeIncompleteCandle(
@@ -1599,7 +1670,6 @@ async function getMarketData(
     tf
   );
 }
-
 
 function formatDirection(direction) {
   if (!direction) return "N/A";
